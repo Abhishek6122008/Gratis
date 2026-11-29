@@ -320,6 +320,11 @@ final class Shard implements Runnable {
                 || args.is(0, "DISCARD")) {
             return ANY;
         }
+        if (args.is(0, "DEL") || args.is(0, "EXISTS")) {
+            int owner = ANY;
+            for (int i = 1; i < args.size(); i++) owner = combine(owner, shardOf(args, i));
+            return owner;
+        }
         if (!args.is(0, "XREAD")) return shardOf(args, 1);
         int streams = 1;
         while (streams < args.size() && !args.is(streams, "STREAMS")) streams++;
@@ -594,6 +599,16 @@ final class Shard implements Runnable {
         String name = command.get(0).toUpperCase();
         return switch (name) {
             case "TYPE" -> "+" + type(command.get(1)) + "\r\n";
+            // Each key is looked up on the shard that owns it: keys on several shards run with the others paused.
+            case "DEL", "EXISTS" -> {
+                command.get(1);
+                long count = 0;
+                for (String key : command.subList(1, command.size())) {
+                    Shard owner = ownerOf(key);
+                    if (name.equals("DEL") ? owner.delete(key) : !owner.type(key).equals("none")) count++;
+                }
+                yield ":" + count + "\r\n";
+            }
             case "XADD" -> {
                 List<Entry> stream = streams.getOrDefault(command.get(1), List.of());
                 Entry last = stream.isEmpty() ? null : stream.get(stream.size() - 1);
@@ -832,6 +847,19 @@ final class Shard implements Runnable {
         if (lists.containsKey(key)) return "list";
         if (streams.containsKey(key)) return "stream";
         return "none";
+    }
+
+    // Removes a key of any type from this shard. A client blocked on a deleted list or stream stays blocked.
+    boolean delete(String name) {
+        Key key = Key.of(name);
+        boolean found = get(key) != null;
+        if (found) {
+            store.remove(key);
+            expiries.remove(key);
+        }
+        if (lists.remove(name) != null) found = true;
+        if (streams.remove(name) != null) found = true;
+        return found;
     }
 
     // The value of a string key, deleting it first if its time is up (expiry is still lazy, as in v1).
