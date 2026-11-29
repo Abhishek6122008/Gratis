@@ -42,4 +42,47 @@ class SetOptionsTest extends ServerTest {
         Thread.sleep(200);
         assertEquals(NIL, a.call("GET", "k"));
     }
+
+    @Test
+    void nxSetsOnlyAMissingKey() throws Exception {
+        RespClient a = client();
+        assertEquals(OK, a.call("SET", "k", "v", "NX"));
+        assertEquals(NIL, a.call("SET", "k", "w", "NX"));
+        assertEquals(bulk("v"), a.call("GET", "k"));
+    }
+
+    @Test
+    void xxSetsOnlyAnExistingKey() throws Exception {
+        RespClient a = client();
+        assertEquals(NIL, a.call("SET", "k", "v", "XX"));
+        assertEquals(NIL, a.call("GET", "k"));
+        assertEquals(OK, a.call("SET", "k", "v"));
+        assertEquals(OK, a.call("SET", "k", "w", "XX"));
+        assertEquals(bulk("w"), a.call("GET", "k"));
+    }
+
+    @Test
+    void nxAndXxTogetherAreASyntaxError() throws Exception {
+        assertEquals(SYNTAX_ERROR, client().call("SET", "k", "v", "NX", "XX"));
+    }
+
+    // The claim MeshLedger sends: the first SET NX EX wins, and the key frees itself when its time is up.
+    @Test
+    void nxWithAnExpiryIsAClaimThatLapses() throws Exception {
+        RespClient a = client();
+        assertEquals(OK, a.call("SET", "claim", "1", "NX", "PX", "100"));
+        assertEquals(NIL, client().call("SET", "claim", "2", "PX", "100", "NX"));
+        Thread.sleep(200);
+        assertEquals(OK, a.call("SET", "claim", "3", "NX", "EX", "60"));
+        assertEquals(bulk("3"), a.call("GET", "claim"));
+    }
+
+    @Test
+    void aRefusedNxLeavesTheExpiry() throws Exception {
+        RespClient a = client();
+        assertEquals(OK, a.call("SET", "k", "v", "PX", "100"));
+        assertEquals(NIL, a.call("SET", "k", "w", "NX"));
+        Thread.sleep(200);
+        assertEquals(NIL, a.call("GET", "k"));
+    }
 }
