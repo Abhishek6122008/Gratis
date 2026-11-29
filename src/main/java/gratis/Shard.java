@@ -540,6 +540,21 @@ final class Shard implements Runnable {
             out.putInteger(value);
             return null;
         }
+        if (args.is(0, "TTL") || args.is(0, "PTTL")) {
+            args.check(1);
+            Key key = args.key(1);
+            long left;
+            if (get(key) == null && type(args.string(1)).equals("none")) {
+                left = -2;
+            } else {
+                Long expiresAt = expiries.isEmpty() ? null : expiries.get(key);
+                if (expiresAt == null) left = -1;
+                else if (args.is(0, "PTTL")) left = expiresAt - System.currentTimeMillis();
+                else left = (expiresAt - System.currentTimeMillis() + 500) / 1000;
+            }
+            out.putInteger(left);
+            return null;
+        }
         if (args.is(0, "PING")) {
             out.put(PONG);
             return null;
