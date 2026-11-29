@@ -37,6 +37,10 @@ final class Shard implements Runnable {
     static final byte[] PONG = "+PONG\r\n".getBytes(StandardCharsets.US_ASCII);
     static final byte[] NIL = "$-1\r\n".getBytes(StandardCharsets.US_ASCII);
     static final String NOT_AN_INTEGER = "-ERR value is not an integer or out of range\r\n";
+    static final String SYNTAX_ERROR = "-ERR syntax error\r\n";
+    static final String INVALID_EXPIRE = "-ERR invalid expire time in 'set' command\r\n";
+    // Far enough that adding the current time can't overflow.
+    static final long MAX_EXPIRE = Long.MAX_VALUE / 2;
     // Redis's limit for one bulk string; a request still incomplete at this size ends the client.
     static final int MAX_REQUEST = 512 * 1024 * 1024;
 
@@ -490,10 +494,15 @@ final class Shard implements Runnable {
         if (args.is(0, "SET")) {
             // Options first, so a bad one leaves the key untouched (v1 stored the value, then failed on the option).
             long expiresAt = 0;
-            for (int i = 3; i + 1 < args.size(); i += 2) {
-                long amount = args.number(i + 1);
-                if (args.is(i, "EX")) expiresAt = System.currentTimeMillis() + amount * 1000;
-                else if (args.is(i, "PX")) expiresAt = System.currentTimeMillis() + amount;
+            for (int i = 3; i < args.size(); i++) {
+                if (expiresAt == 0 && (args.is(i, "EX") || args.is(i, "PX")) && i + 1 < args.size()) {
+                    long amount = args.number(i + 1);
+                    if (amount <= 0 || amount > MAX_EXPIRE / (args.is(i, "EX") ? 1000 : 1)) return INVALID_EXPIRE;
+                    expiresAt = System.currentTimeMillis() + (args.is(i, "EX") ? amount * 1000 : amount);
+                    i++;
+                } else {
+                    return SYNTAX_ERROR;
+                }
             }
             Key key = args.key(1);
             int length = args.length(2);
