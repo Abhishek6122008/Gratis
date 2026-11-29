@@ -37,6 +37,10 @@ final class Shard implements Runnable {
     static final byte[] PONG = "+PONG\r\n".getBytes(StandardCharsets.US_ASCII);
     static final byte[] NIL = "$-1\r\n".getBytes(StandardCharsets.US_ASCII);
     static final String NOT_AN_INTEGER = "-ERR value is not an integer or out of range\r\n";
+    static final String SYNTAX_ERROR = "-ERR syntax error\r\n";
+    static final String INVALID_EXPIRE = "-ERR invalid expire time in 'set' command\r\n";
+    // Far enough that adding the current time can't overflow.
+    static final long MAX_EXPIRE = Long.MAX_VALUE / 2;
     // Redis's limit for one bulk string; a request still incomplete at this size ends the client.
     static final int MAX_REQUEST = 512 * 1024 * 1024;
 
@@ -316,6 +320,11 @@ final class Shard implements Runnable {
                 || args.is(0, "DISCARD")) {
             return ANY;
         }
+        if (args.is(0, "DEL") || args.is(0, "EXISTS")) {
+            int owner = ANY;
+            for (int i = 1; i < args.size(); i++) owner = combine(owner, shardOf(args, i));
+            return owner;
+        }
         if (!args.is(0, "XREAD")) return shardOf(args, 1);
         int streams = 1;
         while (streams < args.size() && !args.is(streams, "STREAMS")) streams++;
@@ -490,14 +499,28 @@ final class Shard implements Runnable {
         if (args.is(0, "SET")) {
             // Options first, so a bad one leaves the key untouched (v1 stored the value, then failed on the option).
             long expiresAt = 0;
-            for (int i = 3; i + 1 < args.size(); i += 2) {
-                long amount = args.number(i + 1);
-                if (args.is(i, "EX")) expiresAt = System.currentTimeMillis() + amount * 1000;
-                else if (args.is(i, "PX")) expiresAt = System.currentTimeMillis() + amount;
+            boolean nx = false, xx = false;
+            for (int i = 3; i < args.size(); i++) {
+                if (args.is(i, "NX") && !xx) {
+                    nx = true;
+                } else if (args.is(i, "XX") && !nx) {
+                    xx = true;
+                } else if (expiresAt == 0 && (args.is(i, "EX") || args.is(i, "PX")) && i + 1 < args.size()) {
+                    long amount = args.number(i + 1);
+                    if (amount <= 0 || amount > MAX_EXPIRE / (args.is(i, "EX") ? 1000 : 1)) return INVALID_EXPIRE;
+                    expiresAt = System.currentTimeMillis() + (args.is(i, "EX") ? amount * 1000 : amount);
+                    i++;
+                } else {
+                    return SYNTAX_ERROR;
+                }
             }
             Key key = args.key(1);
             int length = args.length(2);
-            byte[] old = store.get(key);
+            byte[] old = get(key);
+            if ((nx && old != null) || (xx && old == null)) {
+                out.put(NIL);
+                return null;
+            }
             if (old != null && old.length == length) args.copyInto(2, old); // same size: reuse the array
             else if (old != null) store.replace(key, args.bytes(2));
             else store.put(key.copy(), args.bytes(2));
@@ -520,6 +543,21 @@ final class Shard implements Runnable {
             if (current == null) store.put(key.copy(), digits);
             else store.replace(key, digits);
             out.putInteger(value);
+            return null;
+        }
+        if (args.is(0, "TTL") || args.is(0, "PTTL")) {
+            args.check(1);
+            Key key = args.key(1);
+            long left;
+            if (get(key) == null && type(args.string(1)).equals("none")) {
+                left = -2;
+            } else {
+                Long expiresAt = expiries.isEmpty() ? null : expiries.get(key);
+                if (expiresAt == null) left = -1;
+                else if (args.is(0, "PTTL")) left = expiresAt - System.currentTimeMillis();
+                else left = (expiresAt - System.currentTimeMillis() + 500) / 1000;
+            }
+            out.putInteger(left);
             return null;
         }
         if (args.is(0, "PING")) {
@@ -561,6 +599,16 @@ final class Shard implements Runnable {
         String name = command.get(0).toUpperCase();
         return switch (name) {
             case "TYPE" -> "+" + type(command.get(1)) + "\r\n";
+            // Each key is looked up on the shard that owns it: keys on several shards run with the others paused.
+            case "DEL", "EXISTS" -> {
+                command.get(1);
+                long count = 0;
+                for (String key : command.subList(1, command.size())) {
+                    Shard owner = ownerOf(key);
+                    if (name.equals("DEL") ? owner.delete(key) : !owner.type(key).equals("none")) count++;
+                }
+                yield ":" + count + "\r\n";
+            }
             case "XADD" -> {
                 List<Entry> stream = streams.getOrDefault(command.get(1), List.of());
                 Entry last = stream.isEmpty() ? null : stream.get(stream.size() - 1);
@@ -799,6 +847,19 @@ final class Shard implements Runnable {
         if (lists.containsKey(key)) return "list";
         if (streams.containsKey(key)) return "stream";
         return "none";
+    }
+
+    // Removes a key of any type from this shard. A client blocked on a deleted list or stream stays blocked.
+    boolean delete(String name) {
+        Key key = Key.of(name);
+        boolean found = get(key) != null;
+        if (found) {
+            store.remove(key);
+            expiries.remove(key);
+        }
+        if (lists.remove(name) != null) found = true;
+        if (streams.remove(name) != null) found = true;
+        return found;
     }
 
     // The value of a string key, deleting it first if its time is up (expiry is still lazy, as in v1).

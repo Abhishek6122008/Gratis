@@ -1,0 +1,88 @@
+package gratis;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import org.junit.jupiter.api.Test;
+
+/** SET's options, as Redis reads them. */
+class SetOptionsTest extends ServerTest {
+    static final String SYNTAX_ERROR = "-ERR syntax error\r\n";
+    static final String INVALID_EXPIRE = "-ERR invalid expire time in 'set' command\r\n";
+
+    @Test
+    void anUnknownOptionIsASyntaxErrorAndLeavesTheKey() throws Exception {
+        RespClient a = client();
+        assertEquals(OK, a.call("SET", "k", "v"));
+        assertEquals(SYNTAX_ERROR, a.call("SET", "k", "w", "SOON"));
+        assertEquals(SYNTAX_ERROR, a.call("SET", "k", "w", "EX"));
+        assertEquals(bulk("v"), a.call("GET", "k"));
+    }
+
+    @Test
+    void twoExpiriesAreASyntaxError() throws Exception {
+        RespClient a = client();
+        assertEquals(SYNTAX_ERROR, a.call("SET", "k", "v", "EX", "10", "PX", "100"));
+        assertEquals(SYNTAX_ERROR, a.call("SET", "k", "v", "ex", "10", "EX", "10"));
+        assertEquals(NIL, a.call("GET", "k"));
+    }
+
+    @Test
+    void anExpiryMustBePositive() throws Exception {
+        RespClient a = client();
+        assertEquals(INVALID_EXPIRE, a.call("SET", "k", "v", "EX", "0"));
+        assertEquals(INVALID_EXPIRE, a.call("SET", "k", "v", "PX", "-5"));
+        assertEquals(INVALID_EXPIRE, a.call("SET", "k", "v", "EX", "9223372036854775807"));
+        assertEquals(NIL, a.call("GET", "k"));
+    }
+
+    @Test
+    void optionsAreCaseInsensitive() throws Exception {
+        RespClient a = client();
+        assertEquals(OK, a.call("SET", "k", "v", "px", "100"));
+        Thread.sleep(200);
+        assertEquals(NIL, a.call("GET", "k"));
+    }
+
+    @Test
+    void nxSetsOnlyAMissingKey() throws Exception {
+        RespClient a = client();
+        assertEquals(OK, a.call("SET", "k", "v", "NX"));
+        assertEquals(NIL, a.call("SET", "k", "w", "NX"));
+        assertEquals(bulk("v"), a.call("GET", "k"));
+    }
+
+    @Test
+    void xxSetsOnlyAnExistingKey() throws Exception {
+        RespClient a = client();
+        assertEquals(NIL, a.call("SET", "k", "v", "XX"));
+        assertEquals(NIL, a.call("GET", "k"));
+        assertEquals(OK, a.call("SET", "k", "v"));
+        assertEquals(OK, a.call("SET", "k", "w", "XX"));
+        assertEquals(bulk("w"), a.call("GET", "k"));
+    }
+
+    @Test
+    void nxAndXxTogetherAreASyntaxError() throws Exception {
+        assertEquals(SYNTAX_ERROR, client().call("SET", "k", "v", "NX", "XX"));
+    }
+
+    // The claim MeshLedger sends: the first SET NX EX wins, and the key frees itself when its time is up.
+    @Test
+    void nxWithAnExpiryIsAClaimThatLapses() throws Exception {
+        RespClient a = client();
+        assertEquals(OK, a.call("SET", "claim", "1", "NX", "PX", "100"));
+        assertEquals(NIL, client().call("SET", "claim", "2", "PX", "100", "NX"));
+        Thread.sleep(200);
+        assertEquals(OK, a.call("SET", "claim", "3", "NX", "EX", "60"));
+        assertEquals(bulk("3"), a.call("GET", "claim"));
+    }
+
+    @Test
+    void aRefusedNxLeavesTheExpiry() throws Exception {
+        RespClient a = client();
+        assertEquals(OK, a.call("SET", "k", "v", "PX", "100"));
+        assertEquals(NIL, a.call("SET", "k", "w", "NX"));
+        Thread.sleep(200);
+        assertEquals(NIL, a.call("GET", "k"));
+    }
+}
