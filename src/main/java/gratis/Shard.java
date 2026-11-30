@@ -14,6 +14,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.PriorityQueue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
@@ -54,6 +55,10 @@ final class Shard implements Runnable {
     // String keys and values are bytes, so any value round-trips unchanged (v1 decoded them as UTF-8 text).
     final Map<Key, byte[]> store = new HashMap<>();
     final Map<Key, Long> expiries = new HashMap<>();
+    // Every expiry set, soonest first, so expired keys are freed even if nobody reads them again. An entry whose key
+    // has since been deleted or given another time is stale and skipped; the queue is rebuilt if those pile up.
+    record Deadline(long at, Key key) {}
+    final PriorityQueue<Deadline> deadlines = new PriorityQueue<>((a, b) -> Long.compare(a.at(), b.at()));
     final Map<String, List<String>> lists = new HashMap<>();
     final Map<String, Deque<Waiter>> blocked = new HashMap<>();
     final Map<String, List<Entry>> streams = new HashMap<>();
@@ -528,7 +533,7 @@ final class Shard implements Runnable {
             else if (old != null) store.replace(key, args.bytes(2));
             else store.put(key.copy(), args.bytes(2));
             if (!expiries.isEmpty()) expiries.remove(key);
-            if (expiresAt != 0) expiries.put(key.copy(), expiresAt);
+            if (expiresAt != 0) setExpiry(key, expiresAt);
             out.put(OK);
             return null;
         }
@@ -565,7 +570,7 @@ final class Shard implements Runnable {
                 store.remove(key);
                 expiries.remove(key);
             } else {
-                expiries.put(key.copy(), System.currentTimeMillis() + (seconds ? amount * 1000 : amount));
+                setExpiry(key, System.currentTimeMillis() + (seconds ? amount * 1000 : amount));
             }
             out.putInteger(1);
             return null;
@@ -795,11 +800,36 @@ final class Shard implements Runnable {
             for (Waiter waiter : waiting) next = Math.min(next, waiter.deadline());
         }
         for (Reader reader : readers) next = Math.min(next, reader.deadline());
+        if (!deadlines.isEmpty()) next = Math.min(next, deadlines.peek().at());
         return next == Long.MAX_VALUE ? 0 : Math.max(1, next - System.currentTimeMillis());
+    }
+
+    void setExpiry(Key key, long at) {
+        Key stored = key.copy();
+        expiries.put(stored, at);
+        deadlines.add(new Deadline(at, stored));
+        if (deadlines.size() > 64 && deadlines.size() > 2 * expiries.size()) {
+            deadlines.clear();
+            for (Map.Entry<Key, Long> e : expiries.entrySet()) deadlines.add(new Deadline(e.getValue(), e.getKey()));
+        }
+    }
+
+    // Frees string keys whose time is up, at most a bounded number per pass so a mass expiry can't stall the loop.
+    private void freeExpired(long now) {
+        for (int budget = 1000; budget > 0 && !deadlines.isEmpty() && deadlines.peek().at() <= now; budget--) {
+            Deadline d = deadlines.poll();
+            Long current = expiries.get(d.key());
+            if (current != null && current == d.at()) {
+                store.remove(d.key());
+                expiries.remove(d.key());
+            }
+        }
+        if (expiries.isEmpty()) deadlines.clear();
     }
 
     void expire() {
         long now = System.currentTimeMillis();
+        freeExpired(now);
         Iterator<Deque<Waiter>> queues = blocked.values().iterator();
         while (queues.hasNext()) {
             Deque<Waiter> waiting = queues.next();

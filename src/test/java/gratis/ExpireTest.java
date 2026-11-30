@@ -64,4 +64,30 @@ class ExpireTest extends ServerTest {
         a.call("RPUSH", "l", "x");
         assertEquals("-ERR only string keys can expire for now\r\n", a.call("EXPIRE", "l", "10"));
     }
+
+    // Nobody reads these keys again, so only the background sweep can free them.
+    @Test
+    void expiredKeysAreFreedWithoutBeingRead() throws Exception {
+        RespClient a = client();
+        for (int i = 0; i < 200; i++) a.call("SET", "claim:" + i, "1", "PX", "50");
+        a.call("SET", "kept", "v", "EX", "100");
+        a.call("SET", "k", "v");
+        a.call("PEXPIRE", "k", "50");
+        assertEquals(integer(202), a.call("DBSIZE"));
+        Thread.sleep(300);
+        assertEquals(integer(1), a.call("DBSIZE"));
+        assertEquals(bulk("v"), a.call("GET", "kept"));
+    }
+
+    @Test
+    void aKeySetAgainWithoutAnExpiryIsNotFreed() throws Exception {
+        RespClient a = client();
+        a.call("SET", "k", "v", "PX", "50");
+        a.call("SET", "k", "w");
+        a.call("SET", "p", "v", "PX", "50");
+        a.call("PERSIST", "p");
+        Thread.sleep(200);
+        assertEquals(integer(2), a.call("DBSIZE"));
+        assertEquals(bulk("w"), a.call("GET", "k"));
+    }
 }
