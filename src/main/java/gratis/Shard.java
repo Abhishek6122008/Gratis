@@ -320,6 +320,7 @@ final class Shard implements Runnable {
                 || args.is(0, "DISCARD")) {
             return ANY;
         }
+        if (args.is(0, "KEYS")) return SPLIT; // it looks at every shard
         if (args.is(0, "DEL") || args.is(0, "EXISTS")) {
             int owner = ANY;
             for (int i = 1; i < args.size(); i++) owner = combine(owner, shardOf(args, i));
@@ -599,6 +600,14 @@ final class Shard implements Runnable {
         String name = command.get(0).toUpperCase();
         return switch (name) {
             case "TYPE" -> "+" + type(command.get(1)) + "\r\n";
+            // Runs with the other shards paused, so it sees one moment of the whole keyspace. Like Redis, it walks every
+            // key: for tests and debugging, not for a hot path.
+            case "KEYS" -> {
+                byte[] pattern = command.get(1).getBytes(StandardCharsets.UTF_8);
+                List<String> found = new ArrayList<>();
+                for (Shard shard : all) shard.keys(pattern, found);
+                yield array(found);
+            }
             // Each key is looked up on the shard that owns it: keys on several shards run with the others paused.
             case "DEL", "EXISTS" -> {
                 command.get(1);
@@ -847,6 +856,23 @@ final class Shard implements Runnable {
         if (lists.containsKey(key)) return "list";
         if (streams.containsKey(key)) return "stream";
         return "none";
+    }
+
+    // Adds this shard's live keys that match the pattern, skipping string keys whose time is up.
+    void keys(byte[] pattern, List<String> found) {
+        long now = System.currentTimeMillis();
+        for (Key key : store.keySet()) {
+            Long expiresAt = expiries.isEmpty() ? null : expiries.get(key);
+            if (expiresAt != null && now >= expiresAt) continue;
+            byte[] name = key.toBytes();
+            if (Glob.matches(pattern, name)) found.add(new String(name, StandardCharsets.UTF_8));
+        }
+        for (String name : lists.keySet()) {
+            if (Glob.matches(pattern, name.getBytes(StandardCharsets.UTF_8))) found.add(name);
+        }
+        for (String name : streams.keySet()) {
+            if (Glob.matches(pattern, name.getBytes(StandardCharsets.UTF_8))) found.add(name);
+        }
     }
 
     // Removes a key of any type from this shard. A client blocked on a deleted list or stream stays blocked.
