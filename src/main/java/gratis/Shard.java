@@ -38,6 +38,7 @@ final class Shard implements Runnable {
     static final byte[] NIL = "$-1\r\n".getBytes(StandardCharsets.US_ASCII);
     static final String NOT_AN_INTEGER = "-ERR value is not an integer or out of range\r\n";
     static final String SYNTAX_ERROR = "-ERR syntax error\r\n";
+    static final String EXPIRE_STRINGS_ONLY = "-ERR only string keys can expire for now\r\n";
     static final String INVALID_EXPIRE = "-ERR invalid expire time in 'set' command\r\n";
     // Far enough that adding the current time can't overflow.
     static final long MAX_EXPIRE = Long.MAX_VALUE / 2;
@@ -544,6 +545,35 @@ final class Shard implements Runnable {
             if (current == null) store.put(key.copy(), digits);
             else store.replace(key, digits);
             out.putInteger(value);
+            return null;
+        }
+        if (args.is(0, "EXPIRE") || args.is(0, "PEXPIRE")) {
+            boolean seconds = args.is(0, "EXPIRE");
+            long amount = args.number(2);
+            if (args.size() > 3) return SYNTAX_ERROR;
+            Key key = args.key(1);
+            if (get(key) == null) {
+                if (!type(args.string(1)).equals("none")) return EXPIRE_STRINGS_ONLY;
+                out.putInteger(0);
+                return null;
+            }
+            if (Math.abs(amount) > MAX_EXPIRE / (seconds ? 1000 : 1)) {
+                return "-ERR invalid expire time in '" + (seconds ? "expire" : "pexpire") + "' command\r\n";
+            }
+            if (amount <= 0) { // a time already past deletes the key, as in Redis
+                store.remove(key);
+                expiries.remove(key);
+            } else {
+                expiries.put(key.copy(), System.currentTimeMillis() + (seconds ? amount * 1000 : amount));
+            }
+            out.putInteger(1);
+            return null;
+        }
+        if (args.is(0, "PERSIST")) {
+            args.check(1);
+            Key key = args.key(1);
+            boolean had = get(key) != null && !expiries.isEmpty() && expiries.remove(key) != null;
+            out.putInteger(had ? 1 : 0);
             return null;
         }
         if (args.is(0, "TTL") || args.is(0, "PTTL")) {
