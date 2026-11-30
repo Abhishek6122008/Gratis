@@ -14,6 +14,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.PriorityQueue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
@@ -38,6 +39,7 @@ final class Shard implements Runnable {
     static final byte[] NIL = "$-1\r\n".getBytes(StandardCharsets.US_ASCII);
     static final String NOT_AN_INTEGER = "-ERR value is not an integer or out of range\r\n";
     static final String SYNTAX_ERROR = "-ERR syntax error\r\n";
+    static final String EXPIRE_STRINGS_ONLY = "-ERR only string keys can expire for now\r\n";
     static final String INVALID_EXPIRE = "-ERR invalid expire time in 'set' command\r\n";
     // Far enough that adding the current time can't overflow.
     static final long MAX_EXPIRE = Long.MAX_VALUE / 2;
@@ -53,6 +55,10 @@ final class Shard implements Runnable {
     // String keys and values are bytes, so any value round-trips unchanged (v1 decoded them as UTF-8 text).
     final Map<Key, byte[]> store = new HashMap<>();
     final Map<Key, Long> expiries = new HashMap<>();
+    // Every expiry set, soonest first, so expired keys are freed even if nobody reads them again. An entry whose key
+    // has since been deleted or given another time is stale and skipped; the queue is rebuilt if those pile up.
+    record Deadline(long at, Key key) {}
+    final PriorityQueue<Deadline> deadlines = new PriorityQueue<>((a, b) -> Long.compare(a.at(), b.at()));
     final Map<String, List<String>> lists = new HashMap<>();
     final Map<String, Deque<Waiter>> blocked = new HashMap<>();
     final Map<String, List<Entry>> streams = new HashMap<>();
@@ -315,11 +321,13 @@ final class Shard implements Runnable {
 
     // The shard that owns the command's keys: ANY if it has none, SPLIT if they are on more than one shard.
     int owner(Args args) {
+        if (all.length > 1 && args.is(0, "DBSIZE")) return SPLIT; // it counts every shard
         if (all.length == 1 || args.size() < 2) return ANY;
         if (args.is(0, "PING") || args.is(0, "ECHO") || args.is(0, "MULTI") || args.is(0, "EXEC")
                 || args.is(0, "DISCARD")) {
             return ANY;
         }
+        if (args.is(0, "KEYS")) return SPLIT; // it looks at every shard
         if (args.is(0, "DEL") || args.is(0, "EXISTS")) {
             int owner = ANY;
             for (int i = 1; i < args.size(); i++) owner = combine(owner, shardOf(args, i));
@@ -525,7 +533,7 @@ final class Shard implements Runnable {
             else if (old != null) store.replace(key, args.bytes(2));
             else store.put(key.copy(), args.bytes(2));
             if (!expiries.isEmpty()) expiries.remove(key);
-            if (expiresAt != 0) expiries.put(key.copy(), expiresAt);
+            if (expiresAt != 0) setExpiry(key, expiresAt);
             out.put(OK);
             return null;
         }
@@ -543,6 +551,35 @@ final class Shard implements Runnable {
             if (current == null) store.put(key.copy(), digits);
             else store.replace(key, digits);
             out.putInteger(value);
+            return null;
+        }
+        if (args.is(0, "EXPIRE") || args.is(0, "PEXPIRE")) {
+            boolean seconds = args.is(0, "EXPIRE");
+            long amount = args.number(2);
+            if (args.size() > 3) return SYNTAX_ERROR;
+            Key key = args.key(1);
+            if (get(key) == null) {
+                if (!type(args.string(1)).equals("none")) return EXPIRE_STRINGS_ONLY;
+                out.putInteger(0);
+                return null;
+            }
+            if (Math.abs(amount) > MAX_EXPIRE / (seconds ? 1000 : 1)) {
+                return "-ERR invalid expire time in '" + (seconds ? "expire" : "pexpire") + "' command\r\n";
+            }
+            if (amount <= 0) { // a time already past deletes the key, as in Redis
+                store.remove(key);
+                expiries.remove(key);
+            } else {
+                setExpiry(key, System.currentTimeMillis() + (seconds ? amount * 1000 : amount));
+            }
+            out.putInteger(1);
+            return null;
+        }
+        if (args.is(0, "PERSIST")) {
+            args.check(1);
+            Key key = args.key(1);
+            boolean had = get(key) != null && !expiries.isEmpty() && expiries.remove(key) != null;
+            out.putInteger(had ? 1 : 0);
             return null;
         }
         if (args.is(0, "TTL") || args.is(0, "PTTL")) {
@@ -599,6 +636,20 @@ final class Shard implements Runnable {
         String name = command.get(0).toUpperCase();
         return switch (name) {
             case "TYPE" -> "+" + type(command.get(1)) + "\r\n";
+            // Runs with the other shards paused, so it sees one moment of the whole keyspace. Like Redis, it walks every
+            // key: for tests and debugging, not for a hot path.
+            // Counts keys still held, as Redis does: a string whose time is up counts until it is removed.
+            case "DBSIZE" -> {
+                long count = 0;
+                for (Shard shard : all) count += shard.store.size() + shard.lists.size() + shard.streams.size();
+                yield ":" + count + "\r\n";
+            }
+            case "KEYS" -> {
+                byte[] pattern = command.get(1).getBytes(StandardCharsets.UTF_8);
+                List<String> found = new ArrayList<>();
+                for (Shard shard : all) shard.keys(pattern, found);
+                yield array(found);
+            }
             // Each key is looked up on the shard that owns it: keys on several shards run with the others paused.
             case "DEL", "EXISTS" -> {
                 command.get(1);
@@ -749,11 +800,36 @@ final class Shard implements Runnable {
             for (Waiter waiter : waiting) next = Math.min(next, waiter.deadline());
         }
         for (Reader reader : readers) next = Math.min(next, reader.deadline());
+        if (!deadlines.isEmpty()) next = Math.min(next, deadlines.peek().at());
         return next == Long.MAX_VALUE ? 0 : Math.max(1, next - System.currentTimeMillis());
+    }
+
+    void setExpiry(Key key, long at) {
+        Key stored = key.copy();
+        expiries.put(stored, at);
+        deadlines.add(new Deadline(at, stored));
+        if (deadlines.size() > 64 && deadlines.size() > 2 * expiries.size()) {
+            deadlines.clear();
+            for (Map.Entry<Key, Long> e : expiries.entrySet()) deadlines.add(new Deadline(e.getValue(), e.getKey()));
+        }
+    }
+
+    // Frees string keys whose time is up, at most a bounded number per pass so a mass expiry can't stall the loop.
+    private void freeExpired(long now) {
+        for (int budget = 1000; budget > 0 && !deadlines.isEmpty() && deadlines.peek().at() <= now; budget--) {
+            Deadline d = deadlines.poll();
+            Long current = expiries.get(d.key());
+            if (current != null && current == d.at()) {
+                store.remove(d.key());
+                expiries.remove(d.key());
+            }
+        }
+        if (expiries.isEmpty()) deadlines.clear();
     }
 
     void expire() {
         long now = System.currentTimeMillis();
+        freeExpired(now);
         Iterator<Deque<Waiter>> queues = blocked.values().iterator();
         while (queues.hasNext()) {
             Deque<Waiter> waiting = queues.next();
@@ -847,6 +923,23 @@ final class Shard implements Runnable {
         if (lists.containsKey(key)) return "list";
         if (streams.containsKey(key)) return "stream";
         return "none";
+    }
+
+    // Adds this shard's live keys that match the pattern, skipping string keys whose time is up.
+    void keys(byte[] pattern, List<String> found) {
+        long now = System.currentTimeMillis();
+        for (Key key : store.keySet()) {
+            Long expiresAt = expiries.isEmpty() ? null : expiries.get(key);
+            if (expiresAt != null && now >= expiresAt) continue;
+            byte[] name = key.toBytes();
+            if (Glob.matches(pattern, name)) found.add(new String(name, StandardCharsets.UTF_8));
+        }
+        for (String name : lists.keySet()) {
+            if (Glob.matches(pattern, name.getBytes(StandardCharsets.UTF_8))) found.add(name);
+        }
+        for (String name : streams.keySet()) {
+            if (Glob.matches(pattern, name.getBytes(StandardCharsets.UTF_8))) found.add(name);
+        }
     }
 
     // Removes a key of any type from this shard. A client blocked on a deleted list or stream stays blocked.

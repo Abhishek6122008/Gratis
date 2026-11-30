@@ -13,13 +13,13 @@ java -cp target/classes Main --port 6380
 ## Commands
 
 - Strings: `GET`, `SET` (with `NX`, `XX`, `EX`, `PX`), `INCR`
-- Keys: `DEL`, `EXISTS`, `TTL`, `PTTL`, `TYPE`
+- Keys: `DEL`, `EXISTS`, `KEYS`, `DBSIZE`, `TYPE`, `EXPIRE`, `PEXPIRE`, `PERSIST`, `TTL`, `PTTL`
 - Lists: `RPUSH`, `LPUSH`, `LPOP`, `BLPOP`, `LLEN`, `LRANGE`
 - Streams: `XADD`, `XRANGE`, `XREAD` (with `BLOCK`)
 - Transactions: `MULTI`, `EXEC`, `DISCARD`
 - `PING`, `ECHO`
 
-Expired keys are removed when they are next read, not in the background.
+Expired string keys are freed in the background, soonest first, as well as when they are read.
 
 ## Test
 

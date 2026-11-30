@@ -35,6 +35,11 @@ public final class Key {
         return new Key().set(Arrays.copyOfRange(bytes, offset, offset + length), 0, length);
     }
 
+    /** A copy of the key's bytes. */
+    public byte[] toBytes() {
+        return Arrays.copyOfRange(bytes, offset, offset + length);
+    }
+
     @Override
     public int hashCode() {
         return hash;
