@@ -47,4 +47,15 @@ class KeysTest extends ServerTest {
     void withoutAPatternIsAnError() throws Exception {
         assertEquals("-ERR wrong number of arguments for 'keys' command\r\n", client().call("KEYS"));
     }
+
+    @Test
+    void dbsizeCountsKeysOnEveryShard() throws Exception {
+        RespClient a = client();
+        assertEquals(integer(0), a.call("DBSIZE"));
+        for (int shard = 0; shard < 4; shard++) a.call("SET", ShardsTest.keyOn(shard, "k"), "1");
+        a.call("RPUSH", "l", "x");
+        assertEquals(integer(5), a.call("DBSIZE"));
+        a.call("DEL", "l");
+        assertEquals(integer(4), client().call("DBSIZE"));
+    }
 }

@@ -316,6 +316,7 @@ final class Shard implements Runnable {
 
     // The shard that owns the command's keys: ANY if it has none, SPLIT if they are on more than one shard.
     int owner(Args args) {
+        if (all.length > 1 && args.is(0, "DBSIZE")) return SPLIT; // it counts every shard
         if (all.length == 1 || args.size() < 2) return ANY;
         if (args.is(0, "PING") || args.is(0, "ECHO") || args.is(0, "MULTI") || args.is(0, "EXEC")
                 || args.is(0, "DISCARD")) {
@@ -632,6 +633,12 @@ final class Shard implements Runnable {
             case "TYPE" -> "+" + type(command.get(1)) + "\r\n";
             // Runs with the other shards paused, so it sees one moment of the whole keyspace. Like Redis, it walks every
             // key: for tests and debugging, not for a hot path.
+            // Counts keys still held, as Redis does: a string whose time is up counts until it is removed.
+            case "DBSIZE" -> {
+                long count = 0;
+                for (Shard shard : all) count += shard.store.size() + shard.lists.size() + shard.streams.size();
+                yield ":" + count + "\r\n";
+            }
             case "KEYS" -> {
                 byte[] pattern = command.get(1).getBytes(StandardCharsets.UTF_8);
                 List<String> found = new ArrayList<>();
