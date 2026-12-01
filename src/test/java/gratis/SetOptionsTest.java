@@ -108,9 +108,9 @@ class SetOptionsTest extends ServerTest {
     @Test
     void aKeptExpiryStillFires() throws Exception {
         RespClient a = client();
-        assertEquals(OK, a.call("SET", "k", "v", "PX", "50"));
+        assertEquals(OK, a.call("SET", "k", "v", "PX", "500")); // long enough that KEEPTTL meets a live key on slow CI
         assertEquals(OK, a.call("SET", "k", "w", "KEEPTTL"));
-        Thread.sleep(200);
+        Thread.sleep(800);
         assertEquals(integer(0), a.call("DBSIZE"));
     }
 
