@@ -85,4 +85,85 @@ class SetOptionsTest extends ServerTest {
         Thread.sleep(200);
         assertEquals(NIL, a.call("GET", "k"));
     }
+
+    @Test
+    void keepTtlKeepsTheExpiry() throws Exception {
+        RespClient a = client();
+        assertEquals(OK, a.call("SET", "k", "v", "EX", "100"));
+        assertEquals(OK, a.call("SET", "k", "w", "KEEPTTL"));
+        assertEquals(integer(100), a.call("TTL", "k"));
+        assertEquals(bulk("w"), a.call("GET", "k"));
+        assertEquals(OK, a.call("SET", "k", "x", "XX", "KEEPTTL"));
+        assertEquals(integer(100), a.call("TTL", "k"));
+    }
+
+    @Test
+    void keepTtlOnAKeyWithoutOneLeavesItWithout() throws Exception {
+        RespClient a = client();
+        assertEquals(OK, a.call("SET", "k", "v", "KEEPTTL"));
+        assertEquals(integer(-1), a.call("TTL", "k"));
+    }
+
+    // The expiry still fires afterwards: KEEPTTL must not lose the key's place in the background sweep.
+    @Test
+    void aKeptExpiryStillFires() throws Exception {
+        RespClient a = client();
+        assertEquals(OK, a.call("SET", "k", "v", "PX", "50"));
+        assertEquals(OK, a.call("SET", "k", "w", "KEEPTTL"));
+        Thread.sleep(200);
+        assertEquals(integer(0), a.call("DBSIZE"));
+    }
+
+    @Test
+    void keepTtlWithAnExpiryIsASyntaxError() throws Exception {
+        RespClient a = client();
+        assertEquals(SYNTAX_ERROR, a.call("SET", "k", "v", "KEEPTTL", "EX", "10"));
+        assertEquals(SYNTAX_ERROR, a.call("SET", "k", "v", "PX", "10", "KEEPTTL"));
+        assertEquals(NIL, a.call("GET", "k"));
+    }
+
+    @Test
+    void getReturnsTheOldValue() throws Exception {
+        RespClient a = client();
+        assertEquals(NIL, a.call("SET", "k", "one", "GET"));
+        assertEquals(bulk("one"), a.call("SET", "k", "two", "GET"));
+        assertEquals(bulk("two"), a.call("SET", "k", "six", "GET")); // same length: the old value is still sent
+        assertEquals(bulk("six"), a.call("GET", "k"));
+    }
+
+    @Test
+    void getWithNxAnswersTheValueThatWon() throws Exception {
+        RespClient a = client();
+        assertEquals(NIL, a.call("SET", "claim", "first", "NX", "GET"));
+        assertEquals(bulk("first"), a.call("SET", "claim", "second", "NX", "GET"));
+        assertEquals(bulk("first"), a.call("GET", "claim"));
+    }
+
+    @Test
+    void getWithXxOnAMissingKeySetsNothing() throws Exception {
+        RespClient a = client();
+        assertEquals(NIL, a.call("SET", "k", "v", "XX", "GET"));
+        assertEquals(integer(0), a.call("EXISTS", "k"));
+    }
+
+    @Test
+    void exatAndPxatSetAnAbsoluteTime() throws Exception {
+        RespClient a = client();
+        long inAMinute = System.currentTimeMillis() + 60_000;
+        assertEquals(OK, a.call("SET", "s", "v", "EXAT", Long.toString(inAMinute / 1000)));
+        assertEquals(OK, a.call("SET", "p", "v", "PXAT", Long.toString(inAMinute)));
+        long s = Long.parseLong(a.call("TTL", "s").substring(1).trim());
+        long p = Long.parseLong(a.call("PTTL", "p").substring(1).trim());
+        org.junit.jupiter.api.Assertions.assertTrue(s >= 58 && s <= 60, "TTL " + s);
+        org.junit.jupiter.api.Assertions.assertTrue(p > 59_000 && p <= 60_000, "PTTL " + p);
+    }
+
+    @Test
+    void aTimeAlreadyPastExpiresAtOnce() throws Exception {
+        RespClient a = client();
+        assertEquals(OK, a.call("SET", "k", "v", "PXAT", "1000"));
+        assertEquals(NIL, a.call("GET", "k"));
+        assertEquals(INVALID_EXPIRE, a.call("SET", "k", "v", "EXAT", "0"));
+        assertEquals(SYNTAX_ERROR, a.call("SET", "k", "v", "EXAT", "100", "PX", "100"));
+    }
 }

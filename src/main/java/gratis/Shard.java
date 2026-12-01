@@ -507,16 +507,24 @@ final class Shard implements Runnable {
         if (args.is(0, "SET")) {
             // Options first, so a bad one leaves the key untouched (v1 stored the value, then failed on the option).
             long expiresAt = 0;
-            boolean nx = false, xx = false;
+            boolean nx = false, xx = false, keepTtl = false, returnOld = false;
             for (int i = 3; i < args.size(); i++) {
-                if (args.is(i, "NX") && !xx) {
+                if (args.is(i, "GET")) {
+                    returnOld = true;
+                } else if (args.is(i, "NX") && !xx) {
                     nx = true;
                 } else if (args.is(i, "XX") && !nx) {
                     xx = true;
-                } else if (expiresAt == 0 && (args.is(i, "EX") || args.is(i, "PX")) && i + 1 < args.size()) {
+                } else if (args.is(i, "KEEPTTL") && expiresAt == 0) {
+                    keepTtl = true;
+                } else if (expiresAt == 0 && !keepTtl && i + 1 < args.size()
+                        && (args.is(i, "EX") || args.is(i, "PX") || args.is(i, "EXAT") || args.is(i, "PXAT"))) {
+                    boolean seconds = args.is(i, "EX") || args.is(i, "EXAT");
+                    boolean at = args.is(i, "EXAT") || args.is(i, "PXAT");
                     long amount = args.number(i + 1);
-                    if (amount <= 0 || amount > MAX_EXPIRE / (args.is(i, "EX") ? 1000 : 1)) return INVALID_EXPIRE;
-                    expiresAt = System.currentTimeMillis() + (args.is(i, "EX") ? amount * 1000 : amount);
+                    if (amount <= 0 || amount > MAX_EXPIRE / (seconds ? 1000 : 1)) return INVALID_EXPIRE;
+                    long ms = seconds ? amount * 1000 : amount;
+                    expiresAt = at ? ms : System.currentTimeMillis() + ms; // a time already past expires at once
                     i++;
                 } else {
                     return SYNTAX_ERROR;
@@ -525,16 +533,21 @@ final class Shard implements Runnable {
             Key key = args.key(1);
             int length = args.length(2);
             byte[] old = get(key);
+            if (returnOld) {
+                // Copied into the reply now, so reusing the old value's array below is still safe.
+                if (old == null) out.put(NIL);
+                else out.putBulk(old, 0, old.length);
+            }
             if ((nx && old != null) || (xx && old == null)) {
-                out.put(NIL);
+                if (!returnOld) out.put(NIL);
                 return null;
             }
             if (old != null && old.length == length) args.copyInto(2, old); // same size: reuse the array
             else if (old != null) store.replace(key, args.bytes(2));
             else store.put(key.copy(), args.bytes(2));
-            if (!expiries.isEmpty()) expiries.remove(key);
+            if (!keepTtl && !expiries.isEmpty()) expiries.remove(key);
             if (expiresAt != 0) setExpiry(key, expiresAt);
-            out.put(OK);
+            if (!returnOld) out.put(OK);
             return null;
         }
         if (args.is(0, "INCR")) {
