@@ -10,7 +10,9 @@ import java.util.concurrent.locks.ReentrantLock;
  * Starts the server: options, the shards (one event loop thread each), and the listening socket. Shard 0 accepts
  * connections and hands them out in turn.
  *
- * <p>Options: {@code --port N} (default 6379), {@code --shards N} (default: one per CPU the JVM may use).
+ * <p>Options: {@code --port N} (default 6379), {@code --shards N} (default 1). More shards pay off only with many
+ * connections. A client's command for another shard waits for that shard, so with few connections there's nothing to
+ * overlap the waits with: on 4 CPUs, 4 shards were 24-68% slower at 1-4 connections and 18-29% faster at 64-256.
  */
 public final class Server {
     private Server() {
@@ -18,7 +20,7 @@ public final class Server {
 
     public static void main(String[] args) throws IOException {
         int port = 6379;
-        int count = Runtime.getRuntime().availableProcessors();
+        int count = 1;
         for (int i = 0; i + 1 < args.length; i++) {
             if (args[i].equals("--port")) port = Integer.parseInt(args[i + 1]);
             if (args[i].equals("--shards")) count = Integer.parseInt(args[i + 1]);
