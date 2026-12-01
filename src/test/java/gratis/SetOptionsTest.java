@@ -145,4 +145,25 @@ class SetOptionsTest extends ServerTest {
         assertEquals(NIL, a.call("SET", "k", "v", "XX", "GET"));
         assertEquals(integer(0), a.call("EXISTS", "k"));
     }
+
+    @Test
+    void exatAndPxatSetAnAbsoluteTime() throws Exception {
+        RespClient a = client();
+        long inAMinute = System.currentTimeMillis() + 60_000;
+        assertEquals(OK, a.call("SET", "s", "v", "EXAT", Long.toString(inAMinute / 1000)));
+        assertEquals(OK, a.call("SET", "p", "v", "PXAT", Long.toString(inAMinute)));
+        long s = Long.parseLong(a.call("TTL", "s").substring(1).trim());
+        long p = Long.parseLong(a.call("PTTL", "p").substring(1).trim());
+        org.junit.jupiter.api.Assertions.assertTrue(s >= 58 && s <= 60, "TTL " + s);
+        org.junit.jupiter.api.Assertions.assertTrue(p > 59_000 && p <= 60_000, "PTTL " + p);
+    }
+
+    @Test
+    void aTimeAlreadyPastExpiresAtOnce() throws Exception {
+        RespClient a = client();
+        assertEquals(OK, a.call("SET", "k", "v", "PXAT", "1000"));
+        assertEquals(NIL, a.call("GET", "k"));
+        assertEquals(INVALID_EXPIRE, a.call("SET", "k", "v", "EXAT", "0"));
+        assertEquals(SYNTAX_ERROR, a.call("SET", "k", "v", "EXAT", "100", "PX", "100"));
+    }
 }

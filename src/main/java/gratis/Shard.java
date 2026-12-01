@@ -517,10 +517,14 @@ final class Shard implements Runnable {
                     xx = true;
                 } else if (args.is(i, "KEEPTTL") && expiresAt == 0) {
                     keepTtl = true;
-                } else if (expiresAt == 0 && !keepTtl && (args.is(i, "EX") || args.is(i, "PX")) && i + 1 < args.size()) {
+                } else if (expiresAt == 0 && !keepTtl && i + 1 < args.size()
+                        && (args.is(i, "EX") || args.is(i, "PX") || args.is(i, "EXAT") || args.is(i, "PXAT"))) {
+                    boolean seconds = args.is(i, "EX") || args.is(i, "EXAT");
+                    boolean at = args.is(i, "EXAT") || args.is(i, "PXAT");
                     long amount = args.number(i + 1);
-                    if (amount <= 0 || amount > MAX_EXPIRE / (args.is(i, "EX") ? 1000 : 1)) return INVALID_EXPIRE;
-                    expiresAt = System.currentTimeMillis() + (args.is(i, "EX") ? amount * 1000 : amount);
+                    if (amount <= 0 || amount > MAX_EXPIRE / (seconds ? 1000 : 1)) return INVALID_EXPIRE;
+                    long ms = seconds ? amount * 1000 : amount;
+                    expiresAt = at ? ms : System.currentTimeMillis() + ms; // a time already past expires at once
                     i++;
                 } else {
                     return SYNTAX_ERROR;
