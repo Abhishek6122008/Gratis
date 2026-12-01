@@ -687,7 +687,7 @@ final class Shard implements Runnable {
             // Counts keys still held, as Redis does: a string whose time is up counts until it is removed.
             case "DBSIZE" -> {
                 long count = 0;
-                for (Shard shard : all) count += shard.store.size() + shard.lists.size() + shard.streams.size();
+                for (Shard shard : all) count += shard.store.size() + shard.lists.size() + shard.streams.size() + shard.windows.size();
                 yield ":" + count + "\r\n";
             }
             case "KEYS" -> {
@@ -987,6 +987,9 @@ final class Shard implements Runnable {
         for (String name : streams.keySet()) {
             if (Glob.matches(pattern, name.getBytes(StandardCharsets.UTF_8))) found.add(name);
         }
+        for (String name : windows.keySet()) {
+            if (Glob.matches(pattern, name.getBytes(StandardCharsets.UTF_8))) found.add(name);
+        }
     }
 
     // Removes a key of any type from this shard. A client blocked on a deleted list or stream stays blocked.
@@ -999,6 +1002,7 @@ final class Shard implements Runnable {
         }
         if (lists.remove(name) != null) found = true;
         if (streams.remove(name) != null) found = true;
+        if (windows.remove(name) != null) found = true;
         return found;
     }
 

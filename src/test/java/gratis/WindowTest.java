@@ -79,4 +79,16 @@ class WindowTest extends ServerTest {
         assertEquals("-ERR wrong number of arguments for 'wcount' command\r\n", a.call("WCOUNT", "k", t(0)));
         assertEquals(integer(0), a.call("EXISTS", "k"));
     }
+
+    @Test
+    void theKeyCommandsSeeWindows() throws Exception {
+        RespClient a = client();
+        a.call("WINCR", "velocity:alice", t(0));
+        assertEquals(integer(1), a.call("EXISTS", "velocity:alice"));
+        assertEquals(integer(1), a.call("DBSIZE"));
+        assertEquals(array(bulk("velocity:alice")), a.call("KEYS", "velocity:*"));
+        assertEquals(integer(1), a.call("DEL", "velocity:alice"));
+        assertEquals(integer(0), a.call("WCOUNT", "velocity:alice", t(0), t(0)));
+        assertEquals(integer(0), a.call("DBSIZE"));
+    }
 }
