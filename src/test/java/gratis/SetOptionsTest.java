@@ -121,4 +121,28 @@ class SetOptionsTest extends ServerTest {
         assertEquals(SYNTAX_ERROR, a.call("SET", "k", "v", "PX", "10", "KEEPTTL"));
         assertEquals(NIL, a.call("GET", "k"));
     }
+
+    @Test
+    void getReturnsTheOldValue() throws Exception {
+        RespClient a = client();
+        assertEquals(NIL, a.call("SET", "k", "one", "GET"));
+        assertEquals(bulk("one"), a.call("SET", "k", "two", "GET"));
+        assertEquals(bulk("two"), a.call("SET", "k", "six", "GET")); // same length: the old value is still sent
+        assertEquals(bulk("six"), a.call("GET", "k"));
+    }
+
+    @Test
+    void getWithNxAnswersTheValueThatWon() throws Exception {
+        RespClient a = client();
+        assertEquals(NIL, a.call("SET", "claim", "first", "NX", "GET"));
+        assertEquals(bulk("first"), a.call("SET", "claim", "second", "NX", "GET"));
+        assertEquals(bulk("first"), a.call("GET", "claim"));
+    }
+
+    @Test
+    void getWithXxOnAMissingKeySetsNothing() throws Exception {
+        RespClient a = client();
+        assertEquals(NIL, a.call("SET", "k", "v", "XX", "GET"));
+        assertEquals(integer(0), a.call("EXISTS", "k"));
+    }
 }
