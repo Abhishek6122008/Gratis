@@ -69,12 +69,14 @@ class ExpireTest extends ServerTest {
     @Test
     void expiredKeysAreFreedWithoutBeingRead() throws Exception {
         RespClient a = client();
-        for (int i = 0; i < 200; i++) a.call("SET", "claim:" + i, "1", "PX", "50");
+        // 1 s to live, not 50 ms: on a slow CI runner the 200 SETs alone took longer than 50 ms, so the sweep had
+        // freed some before the first DBSIZE and the test failed for the wrong reason.
+        for (int i = 0; i < 200; i++) a.call("SET", "claim:" + i, "1", "PX", "1000");
         a.call("SET", "kept", "v", "EX", "100");
         a.call("SET", "k", "v");
-        a.call("PEXPIRE", "k", "50");
+        a.call("PEXPIRE", "k", "1000");
         assertEquals(integer(202), a.call("DBSIZE"));
-        Thread.sleep(300);
+        Thread.sleep(1500);
         assertEquals(integer(1), a.call("DBSIZE"));
         assertEquals(bulk("v"), a.call("GET", "kept"));
     }

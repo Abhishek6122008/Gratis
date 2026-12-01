@@ -39,6 +39,7 @@ final class Shard implements Runnable {
     static final byte[] NIL = "$-1\r\n".getBytes(StandardCharsets.US_ASCII);
     static final String NOT_AN_INTEGER = "-ERR value is not an integer or out of range\r\n";
     static final String SYNTAX_ERROR = "-ERR syntax error\r\n";
+    static final String WRONG_TYPE = "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n";
     static final String EXPIRE_STRINGS_ONLY = "-ERR only string keys can expire for now\r\n";
     static final String INVALID_EXPIRE = "-ERR invalid expire time in 'set' command\r\n";
     // Far enough that adding the current time can't overflow.
@@ -62,6 +63,7 @@ final class Shard implements Runnable {
     final Map<String, List<String>> lists = new HashMap<>();
     final Map<String, Deque<Waiter>> blocked = new HashMap<>();
     final Map<String, List<Entry>> streams = new HashMap<>();
+    final Map<String, Window> windows = new HashMap<>();
     final List<Reader> readers = new ArrayList<>();
     boolean executing;
 
@@ -649,12 +651,43 @@ final class Shard implements Runnable {
         String name = command.get(0).toUpperCase();
         return switch (name) {
             case "TYPE" -> "+" + type(command.get(1)) + "\r\n";
+            // WINCR key event-time-ms [BY n] [RETAIN ms]: n events (default 1) that happened at that time.
+            case "WINCR" -> {
+                String key = command.get(1);
+                long at = Long.parseLong(command.get(2));
+                long by = 1;
+                Long retain = null;
+                for (int i = 3; i < command.size(); i += 2) {
+                    String option = command.get(i).toUpperCase();
+                    if (i + 1 >= command.size()) yield SYNTAX_ERROR;
+                    if (option.equals("BY")) by = Long.parseLong(command.get(i + 1));
+                    else if (option.equals("RETAIN")) retain = Long.parseLong(command.get(i + 1));
+                    else yield SYNTAX_ERROR;
+                }
+                if (at < 0) yield "-ERR event time must not be negative\r\n";
+                if (by <= 0) yield "-ERR BY must be positive\r\n";
+                if (retain != null && retain <= 0) yield "-ERR RETAIN must be positive\r\n";
+                if (!type(key).equals("none") && !windows.containsKey(key)) yield WRONG_TYPE;
+                Window w = windows.computeIfAbsent(key, k -> new Window());
+                if (retain != null) w.retain = retain;
+                if (!w.add(at, by)) yield "-ERR event is older than the window keeps\r\n";
+                yield ":" + w.total + "\r\n";
+            }
+            // WCOUNT key from-ms to-ms: how many events happened in [from, to], by when they happened.
+            case "WCOUNT" -> {
+                long from = Long.parseLong(command.get(2));
+                long to = Long.parseLong(command.get(3));
+                if (command.size() > 4) yield SYNTAX_ERROR;
+                Window w = windows.get(command.get(1));
+                if (w == null && !type(command.get(1)).equals("none")) yield WRONG_TYPE;
+                yield ":" + (w == null ? 0 : w.count(from, to)) + "\r\n";
+            }
             // Runs with the other shards paused, so it sees one moment of the whole keyspace. Like Redis, it walks every
             // key: for tests and debugging, not for a hot path.
             // Counts keys still held, as Redis does: a string whose time is up counts until it is removed.
             case "DBSIZE" -> {
                 long count = 0;
-                for (Shard shard : all) count += shard.store.size() + shard.lists.size() + shard.streams.size();
+                for (Shard shard : all) count += shard.store.size() + shard.lists.size() + shard.streams.size() + shard.windows.size();
                 yield ":" + count + "\r\n";
             }
             case "KEYS" -> {
@@ -935,6 +968,7 @@ final class Shard implements Runnable {
         if (get(Key.of(key)) != null) return "string";
         if (lists.containsKey(key)) return "list";
         if (streams.containsKey(key)) return "stream";
+        if (windows.containsKey(key)) return "window";
         return "none";
     }
 
@@ -953,6 +987,9 @@ final class Shard implements Runnable {
         for (String name : streams.keySet()) {
             if (Glob.matches(pattern, name.getBytes(StandardCharsets.UTF_8))) found.add(name);
         }
+        for (String name : windows.keySet()) {
+            if (Glob.matches(pattern, name.getBytes(StandardCharsets.UTF_8))) found.add(name);
+        }
     }
 
     // Removes a key of any type from this shard. A client blocked on a deleted list or stream stays blocked.
@@ -965,6 +1002,7 @@ final class Shard implements Runnable {
         }
         if (lists.remove(name) != null) found = true;
         if (streams.remove(name) != null) found = true;
+        if (windows.remove(name) != null) found = true;
         return found;
     }
 
