@@ -45,6 +45,7 @@ PREFIX=gratis-bench-
 
 [ $# -gt 0 ] || { sed -n '2,15p' "$0"; exit 1; }
 mkdir -p "$OUT"
+OUT=$(cd "$OUT" && pwd) # docker -v takes a relative path as a volume name, so make it absolute
 docker network inspect "$NETWORK" >/dev/null 2>&1 || docker network create "$NETWORK" >/dev/null
 cleanup() { docker ps -aq --filter "name=^$PREFIX" | xargs -r docker rm -f >/dev/null 2>&1 || true; }
 trap cleanup EXIT
@@ -170,3 +171,5 @@ for target in "$@"; do
   docker logs "$PREFIX$(name_of "$target")" > "$OUT/$(name_of "$target")/server.log" 2>&1 || true
 done
 echo "results: $OUT"
+failed=$(( $# - ${#live[@]} ))
+[ "$failed" -eq 0 ] || { echo "$failed of $# targets failed, see $OUT/meta.txt" >&2; exit 1; }
