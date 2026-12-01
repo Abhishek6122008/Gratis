@@ -85,4 +85,40 @@ class SetOptionsTest extends ServerTest {
         Thread.sleep(200);
         assertEquals(NIL, a.call("GET", "k"));
     }
+
+    @Test
+    void keepTtlKeepsTheExpiry() throws Exception {
+        RespClient a = client();
+        assertEquals(OK, a.call("SET", "k", "v", "EX", "100"));
+        assertEquals(OK, a.call("SET", "k", "w", "KEEPTTL"));
+        assertEquals(integer(100), a.call("TTL", "k"));
+        assertEquals(bulk("w"), a.call("GET", "k"));
+        assertEquals(OK, a.call("SET", "k", "x", "XX", "KEEPTTL"));
+        assertEquals(integer(100), a.call("TTL", "k"));
+    }
+
+    @Test
+    void keepTtlOnAKeyWithoutOneLeavesItWithout() throws Exception {
+        RespClient a = client();
+        assertEquals(OK, a.call("SET", "k", "v", "KEEPTTL"));
+        assertEquals(integer(-1), a.call("TTL", "k"));
+    }
+
+    // The expiry still fires afterwards: KEEPTTL must not lose the key's place in the background sweep.
+    @Test
+    void aKeptExpiryStillFires() throws Exception {
+        RespClient a = client();
+        assertEquals(OK, a.call("SET", "k", "v", "PX", "50"));
+        assertEquals(OK, a.call("SET", "k", "w", "KEEPTTL"));
+        Thread.sleep(200);
+        assertEquals(integer(0), a.call("DBSIZE"));
+    }
+
+    @Test
+    void keepTtlWithAnExpiryIsASyntaxError() throws Exception {
+        RespClient a = client();
+        assertEquals(SYNTAX_ERROR, a.call("SET", "k", "v", "KEEPTTL", "EX", "10"));
+        assertEquals(SYNTAX_ERROR, a.call("SET", "k", "v", "PX", "10", "KEEPTTL"));
+        assertEquals(NIL, a.call("GET", "k"));
+    }
 }
