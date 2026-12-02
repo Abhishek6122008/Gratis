@@ -39,6 +39,11 @@ final class Shard implements Runnable {
     static final byte[] NIL = "$-1\r\n".getBytes(StandardCharsets.US_ASCII);
     static final String NOT_AN_INTEGER = "-ERR value is not an integer or out of range\r\n";
     static final String SYNTAX_ERROR = "-ERR syntax error\r\n";
+    // BF.ADD on a missing key makes a filter with RedisBloom's defaults.
+    static final double DEFAULT_BLOOM_RATE = 0.01;
+    static final long DEFAULT_BLOOM_CAPACITY = 100;
+    // About 1.2 GB of bits at a 1% rate: past this a filter is a mistake, not a blocklist.
+    static final long MAX_BLOOM_CAPACITY = 1_000_000_000L;
     static final String WRONG_TYPE = "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n";
     static final String EXPIRE_STRINGS_ONLY = "-ERR only string keys can expire for now\r\n";
     static final String INVALID_EXPIRE = "-ERR invalid expire time in 'set' command\r\n";
@@ -64,6 +69,7 @@ final class Shard implements Runnable {
     final Map<String, Deque<Waiter>> blocked = new HashMap<>();
     final Map<String, List<Entry>> streams = new HashMap<>();
     final Map<String, Window> windows = new HashMap<>();
+    final Map<String, Bloom> blooms = new HashMap<>();
     final List<Reader> readers = new ArrayList<>();
     boolean executing;
 
@@ -597,6 +603,44 @@ final class Shard implements Runnable {
             out.putInteger(had ? 1 : 0);
             return null;
         }
+        if (args.is(0, "BF.RESERVE")) {
+            String key = args.string(1);
+            double rate;
+            long capacity;
+            try {
+                rate = Double.parseDouble(args.string(2));
+                capacity = args.number(3);
+            } catch (NumberFormatException e) {
+                return "-ERR bad error rate or capacity\r\n";
+            }
+            if (args.size() > 4) return SYNTAX_ERROR;
+            if (!(rate > 0 && rate < 1)) return "-ERR (0 < error rate range < 1)\r\n";
+            if (capacity <= 0 || capacity > MAX_BLOOM_CAPACITY) return "-ERR (capacity should be larger than 0)\r\n";
+            if (!type(key).equals("none")) return "-ERR item exists\r\n";
+            blooms.put(key, new Bloom(rate, capacity));
+            out.put(OK);
+            return null;
+        }
+        if (args.is(0, "BF.ADD") || args.is(0, "BF.MADD") || args.is(0, "BF.EXISTS") || args.is(0, "BF.MEXISTS")) {
+            boolean add = args.is(0, "BF.ADD") || args.is(0, "BF.MADD");
+            boolean many = args.is(0, "BF.MADD") || args.is(0, "BF.MEXISTS");
+            args.check(2);
+            if (!many && args.size() > 3) return "-ERR wrong number of arguments for '" + args.string(0).toLowerCase()
+                    + "' command\r\n";
+            String key = args.string(1);
+            Bloom f = blooms.get(key);
+            if (f == null && !type(key).equals("none")) return WRONG_TYPE;
+            if (f == null && add) blooms.put(key, f = new Bloom(DEFAULT_BLOOM_RATE, DEFAULT_BLOOM_CAPACITY));
+            if (many) out.put("*" + (args.size() - 2) + "\r\n");
+            for (int i = 2; i < args.size(); i++) {
+                boolean yes;
+                if (f == null) yes = false;
+                else if (add) yes = f.add(args.array(i), args.offset(i), args.length(i));
+                else yes = f.mightContain(args.array(i), args.offset(i), args.length(i));
+                out.putInteger(yes ? 1 : 0);
+            }
+            return null;
+        }
         if (args.is(0, "TTL") || args.is(0, "PTTL")) {
             args.check(1);
             Key key = args.key(1);
@@ -687,7 +731,7 @@ final class Shard implements Runnable {
             // Counts keys still held, as Redis does: a string whose time is up counts until it is removed.
             case "DBSIZE" -> {
                 long count = 0;
-                for (Shard shard : all) count += shard.store.size() + shard.lists.size() + shard.streams.size() + shard.windows.size();
+                for (Shard shard : all) count += shard.store.size() + shard.lists.size() + shard.streams.size() + shard.windows.size() + shard.blooms.size();
                 yield ":" + count + "\r\n";
             }
             case "KEYS" -> {
@@ -969,6 +1013,7 @@ final class Shard implements Runnable {
         if (lists.containsKey(key)) return "list";
         if (streams.containsKey(key)) return "stream";
         if (windows.containsKey(key)) return "window";
+        if (blooms.containsKey(key)) return "MBbloom--";
         return "none";
     }
 
@@ -990,6 +1035,9 @@ final class Shard implements Runnable {
         for (String name : windows.keySet()) {
             if (Glob.matches(pattern, name.getBytes(StandardCharsets.UTF_8))) found.add(name);
         }
+        for (String name : blooms.keySet()) {
+            if (Glob.matches(pattern, name.getBytes(StandardCharsets.UTF_8))) found.add(name);
+        }
     }
 
     // Removes a key of any type from this shard. A client blocked on a deleted list or stream stays blocked.
@@ -1003,6 +1051,7 @@ final class Shard implements Runnable {
         if (lists.remove(name) != null) found = true;
         if (streams.remove(name) != null) found = true;
         if (windows.remove(name) != null) found = true;
+        if (blooms.remove(name) != null) found = true;
         return found;
     }
 

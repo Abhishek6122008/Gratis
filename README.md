@@ -16,6 +16,7 @@ java -cp target/classes Main --port 6380
 - Keys: `DEL`, `EXISTS`, `KEYS`, `DBSIZE`, `TYPE`, `EXPIRE`, `PEXPIRE`, `PERSIST`, `TTL`, `PTTL`
 - Lists: `RPUSH`, `LPUSH`, `LPOP`, `BLPOP`, `LLEN`, `LRANGE`
 - Streams: `XADD`, `XRANGE`, `XREAD` (with `BLOCK`)
+- Bloom filters: `BF.RESERVE key error-rate capacity`, `BF.ADD`, `BF.MADD`, `BF.EXISTS`, `BF.MEXISTS`, answering as RedisBloom does. A filter doesn't grow: past its capacity the false-positive rate climbs.
 - Windowed counters (Gratis only): `WINCR key event-time-ms [BY n] [RETAIN ms]`, `WCOUNT key from-ms to-ms`. Events count by when they happened, not when they arrived; each key keeps `RETAIN` ms (default 24 h) behind its newest event.
 - Transactions: `MULTI`, `EXEC`, `DISCARD`
 - `PING`, `ECHO`
