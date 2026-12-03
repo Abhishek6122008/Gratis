@@ -21,7 +21,7 @@ java -cp target/classes Main --port 6380
 - Transactions: `MULTI`, `EXEC`, `DISCARD`
 - `PING`, `ECHO`
 
-Expired string keys are freed in the background, soonest first, as well as when they are read.
+Keys of every type can expire. Expired keys are freed in the background, soonest first, as well as when they are read.
 
 ## Test
 
