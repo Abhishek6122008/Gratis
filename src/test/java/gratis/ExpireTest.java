@@ -59,10 +59,53 @@ class ExpireTest extends ServerTest {
     }
 
     @Test
-    void onlyStringKeysCanExpire() throws Exception {
+    void keysOfEveryTypeCanExpire() throws Exception {
         RespClient a = client();
         a.call("RPUSH", "l", "x");
-        assertEquals("-ERR only string keys can expire for now\r\n", a.call("EXPIRE", "l", "10"));
+        a.call("XADD", "x", "1-1", "f", "v");
+        a.call("WINCR", "w", "1000");
+        a.call("BF.ADD", "b", "item");
+        for (String k : new String[] {"l", "x", "w", "b"}) assertEquals(integer(1), a.call("PEXPIRE", k, "300"));
+        assertEquals(integer(4), a.call("DBSIZE"));
+        Thread.sleep(600);
+        assertEquals(integer(0), a.call("DBSIZE")); // freed by the sweep, without being read
+        assertEquals(integer(0), a.call("LLEN", "l"));
+        assertEquals(integer(0), a.call("BF.EXISTS", "b", "item"));
+    }
+
+    @Test
+    void anExpiredListIsGoneWhenReadEvenBeforeTheSweep() throws Exception {
+        RespClient a = client();
+        a.call("RPUSH", "l", "x", "y");
+        assertEquals(integer(1), a.call("PEXPIRE", "l", "200"));
+        org.junit.jupiter.api.Assertions.assertTrue(Long.parseLong(a.call("PTTL", "l").substring(1).trim()) > 0);
+        Thread.sleep(400);
+        assertEquals(NIL, a.call("LPOP", "l"));
+        assertEquals("+none\r\n", a.call("TYPE", "l"));
+    }
+
+    // As in Redis: a list that empties is deleted, and its expiry with it.
+    @Test
+    void aListThatEmptiesLosesItsExpiry() throws Exception {
+        RespClient a = client();
+        a.call("RPUSH", "l", "x");
+        a.call("PEXPIRE", "l", "300");
+        a.call("LPOP", "l");
+        a.call("RPUSH", "l", "y");
+        assertEquals(integer(-1), a.call("TTL", "l"));
+        Thread.sleep(500);
+        assertEquals(integer(1), a.call("LLEN", "l"));
+    }
+
+    @Test
+    void persistAndAPastTimeWorkOnEveryType() throws Exception {
+        RespClient a = client();
+        a.call("RPUSH", "l", "x");
+        a.call("EXPIRE", "l", "100");
+        assertEquals(integer(1), a.call("PERSIST", "l"));
+        assertEquals(integer(-1), a.call("TTL", "l"));
+        assertEquals(integer(1), a.call("EXPIRE", "l", "0"));
+        assertEquals(integer(0), a.call("EXISTS", "l"));
     }
 
     // Nobody reads these keys again, so only the background sweep can free them.
