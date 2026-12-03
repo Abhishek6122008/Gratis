@@ -45,7 +45,6 @@ final class Shard implements Runnable {
     // About 1.2 GB of bits at a 1% rate: past this a filter is a mistake, not a blocklist.
     static final long MAX_BLOOM_CAPACITY = 1_000_000_000L;
     static final String WRONG_TYPE = "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n";
-    static final String EXPIRE_STRINGS_ONLY = "-ERR only string keys can expire for now\r\n";
     static final String INVALID_EXPIRE = "-ERR invalid expire time in 'set' command\r\n";
     // Far enough that adding the current time can't overflow.
     static final long MAX_EXPIRE = Long.MAX_VALUE / 2;
@@ -579,8 +578,7 @@ final class Shard implements Runnable {
             long amount = args.number(2);
             if (args.size() > 3) return SYNTAX_ERROR;
             Key key = args.key(1);
-            if (get(key) == null) {
-                if (!type(args.string(1)).equals("none")) return EXPIRE_STRINGS_ONLY;
+            if (get(key) == null && type(args.string(1)).equals("none")) {
                 out.putInteger(0);
                 return null;
             }
@@ -588,8 +586,7 @@ final class Shard implements Runnable {
                 return "-ERR invalid expire time in '" + (seconds ? "expire" : "pexpire") + "' command\r\n";
             }
             if (amount <= 0) { // a time already past deletes the key, as in Redis
-                store.remove(key);
-                expiries.remove(key);
+                delete(args.string(1));
             } else {
                 setExpiry(key, System.currentTimeMillis() + (seconds ? amount * 1000 : amount));
             }
@@ -599,12 +596,14 @@ final class Shard implements Runnable {
         if (args.is(0, "PERSIST")) {
             args.check(1);
             Key key = args.key(1);
-            boolean had = get(key) != null && !expiries.isEmpty() && expiries.remove(key) != null;
+            boolean exists = get(key) != null || !type(args.string(1)).equals("none");
+            boolean had = exists && !expiries.isEmpty() && expiries.remove(key) != null;
             out.putInteger(had ? 1 : 0);
             return null;
         }
         if (args.is(0, "BF.RESERVE")) {
             String key = args.string(1);
+            purgeIfExpired(key);
             double rate;
             long capacity;
             try {
@@ -628,6 +627,7 @@ final class Shard implements Runnable {
             if (!many && args.size() > 3) return "-ERR wrong number of arguments for '" + args.string(0).toLowerCase()
                     + "' command\r\n";
             String key = args.string(1);
+            purgeIfExpired(key);
             Bloom f = blooms.get(key);
             if (f == null && !type(key).equals("none")) return WRONG_TYPE;
             if (f == null && add) blooms.put(key, f = new Bloom(DEFAULT_BLOOM_RATE, DEFAULT_BLOOM_CAPACITY));
@@ -693,6 +693,7 @@ final class Shard implements Runnable {
 
     String handleOther(List<String> command, Connection c) {
         String name = command.get(0).toUpperCase();
+        if (command.size() > 1) purgeIfExpired(command.get(1));
         return switch (name) {
             case "TYPE" -> "+" + type(command.get(1)) + "\r\n";
             // WINCR key event-time-ms [BY n] [RETAIN ms]: n events (default 1) that happened at that time.
@@ -821,7 +822,7 @@ final class Shard implements Runnable {
                 int count = multiple ? Math.min(Integer.parseInt(command.get(2)), list.size()) : 1;
                 List<String> popped = new ArrayList<>(list.subList(0, count));
                 list.subList(0, count).clear();
-                if (list.isEmpty()) lists.remove(command.get(1));
+                if (list.isEmpty()) removeList(command.get(1));
                 yield multiple ? array(popped) : bulk(popped.get(0));
             }
             case "BLPOP" -> {
@@ -829,7 +830,7 @@ final class Shard implements Runnable {
                 List<String> list = lists.get(key);
                 if (list != null && !list.isEmpty()) {
                     String value = list.remove(0);
-                    if (list.isEmpty()) lists.remove(key);
+                    if (list.isEmpty()) removeList(key);
                     yield array(List.of(key, value));
                 }
                 if (executing) yield "*-1\r\n";
@@ -880,7 +881,7 @@ final class Shard implements Runnable {
             Connection waiter = waiting.poll().client();
             if (answer(waiter, array(List.of(key, list.get(0))))) list.remove(0);
         }
-        if (list.isEmpty()) lists.remove(key);
+        if (list.isEmpty()) removeList(key);
         if (waiting.isEmpty()) blocked.remove(key);
     }
 
@@ -904,7 +905,8 @@ final class Shard implements Runnable {
         }
     }
 
-    // Frees string keys whose time is up, at most a bounded number per pass so a mass expiry can't stall the loop.
+    // Frees keys whose time is up, of any type, at most a bounded number per pass so a mass expiry can't stall the
+    // loop.
     private void freeExpired(long now) {
         for (int budget = 1000; budget > 0 && !deadlines.isEmpty() && deadlines.peek().at() <= now; budget--) {
             Deadline d = deadlines.poll();
@@ -912,6 +914,7 @@ final class Shard implements Runnable {
             if (current != null && current == d.at()) {
                 store.remove(d.key());
                 expiries.remove(d.key());
+                removeOtherTypes(new String(d.key().toBytes(), StandardCharsets.UTF_8));
             }
         }
         if (expiries.isEmpty()) deadlines.clear();
@@ -1009,6 +1012,7 @@ final class Shard implements Runnable {
     }
 
     String type(String key) {
+        purgeIfExpired(key);
         if (get(Key.of(key)) != null) return "string";
         if (lists.containsKey(key)) return "list";
         if (streams.containsKey(key)) return "stream";
@@ -1026,33 +1030,47 @@ final class Shard implements Runnable {
             byte[] name = key.toBytes();
             if (Glob.matches(pattern, name)) found.add(new String(name, StandardCharsets.UTF_8));
         }
-        for (String name : lists.keySet()) {
-            if (Glob.matches(pattern, name.getBytes(StandardCharsets.UTF_8))) found.add(name);
-        }
-        for (String name : streams.keySet()) {
-            if (Glob.matches(pattern, name.getBytes(StandardCharsets.UTF_8))) found.add(name);
-        }
-        for (String name : windows.keySet()) {
-            if (Glob.matches(pattern, name.getBytes(StandardCharsets.UTF_8))) found.add(name);
-        }
-        for (String name : blooms.keySet()) {
-            if (Glob.matches(pattern, name.getBytes(StandardCharsets.UTF_8))) found.add(name);
+        for (Map<String, ?> other : List.of(lists, streams, windows, blooms)) {
+            for (String name : other.keySet()) {
+                if (!expiries.isEmpty()) {
+                    Long expiresAt = expiries.get(Key.of(name));
+                    if (expiresAt != null && now >= expiresAt) continue;
+                }
+                if (Glob.matches(pattern, name.getBytes(StandardCharsets.UTF_8))) found.add(name);
+            }
         }
     }
 
-    // Removes a key of any type from this shard. A client blocked on a deleted list or stream stays blocked.
+    // Removes a key of any type from this shard, with its expiry. A client blocked on a deleted list or stream stays
+    // blocked.
     boolean delete(String name) {
         Key key = Key.of(name);
         boolean found = get(key) != null;
-        if (found) {
-            store.remove(key);
-            expiries.remove(key);
-        }
+        if (found) store.remove(key);
+        if (!expiries.isEmpty()) expiries.remove(key);
+        return removeOtherTypes(name) || found;
+    }
+
+    private boolean removeOtherTypes(String name) {
+        boolean found = false;
         if (lists.remove(name) != null) found = true;
         if (streams.remove(name) != null) found = true;
         if (windows.remove(name) != null) found = true;
         if (blooms.remove(name) != null) found = true;
         return found;
+    }
+
+    // A list that empties is gone, and so is its expiry: a new list under the name starts without one, as in Redis.
+    private void removeList(String name) {
+        lists.remove(name);
+        if (!expiries.isEmpty()) expiries.remove(Key.of(name));
+    }
+
+    // Deletes a non-string key whose time is up before a command reads it; strings do this in get().
+    void purgeIfExpired(String name) {
+        if (expiries.isEmpty()) return;
+        Long at = expiries.get(Key.of(name));
+        if (at != null && System.currentTimeMillis() >= at) delete(name);
     }
 
     // The value of a string key, deleting it first if its time is up (expiry is still lazy, as in v1).
