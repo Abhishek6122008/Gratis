@@ -52,6 +52,13 @@ final class Shard implements Runnable {
     static final int MAX_REQUEST = 512 * 1024 * 1024;
 
     final int id;
+    // For INFO. Commands are counted by whichever thread is running this shard's work, which is only ever one at a
+    // time, so a plain field is enough; clients connect and close on their home shard but INFO reads them from
+    // another, hence the atomics.
+    long commandsProcessed;
+    final java.util.concurrent.atomic.AtomicLong connectedClients = new java.util.concurrent.atomic.AtomicLong();
+    final java.util.concurrent.atomic.AtomicLong connectionsReceived = new java.util.concurrent.atomic.AtomicLong();
+    static final long STARTED = System.currentTimeMillis();
     final Selector selector;
     private Shard[] all;
     // Held by the shard running a command across shards while the others are paused.
@@ -201,6 +208,8 @@ final class Shard implements Runnable {
         try {
             Connection c = new Connection(this, channel);
             c.key = channel.register(selector, SelectionKey.OP_READ, c);
+            connectedClients.incrementAndGet();
+            connectionsReceived.incrementAndGet();
         } catch (IOException e) {
             e.printStackTrace();
         }
@@ -328,7 +337,7 @@ final class Shard implements Runnable {
 
     // The shard that owns the command's keys: ANY if it has none, SPLIT if they are on more than one shard.
     int owner(Args args) {
-        if (all.length > 1 && args.is(0, "DBSIZE")) return SPLIT; // it counts every shard
+        if (all.length > 1 && (args.is(0, "DBSIZE") || args.is(0, "INFO"))) return SPLIT; // they read every shard
         if (all.length == 1 || args.size() < 2) return ANY;
         if (args.is(0, "PING") || args.is(0, "ECHO") || args.is(0, "MULTI") || args.is(0, "EXEC")
                 || args.is(0, "DISCARD")) {
@@ -471,6 +480,7 @@ final class Shard implements Runnable {
 
     private void close(Connection c) {
         try {
+            if (c.channel.isOpen()) c.home.connectedClients.decrementAndGet();
             c.channel.close();
         } catch (IOException ignored) {
             // closing anyway
@@ -480,6 +490,7 @@ final class Shard implements Runnable {
     // Runs one command and puts its reply in the client's output buffer. A command that throws gets an error reply, the
     // way Redis answers bad arguments, instead of ending the loop; anything it wrote before throwing is dropped.
     void run(Args args, Connection c, Out out) {
+        commandsProcessed++;
         int mark = out.position();
         String reply;
         try {
@@ -727,14 +738,15 @@ final class Shard implements Runnable {
                 if (w == null && !type(command.get(1)).equals("none")) yield WRONG_TYPE;
                 yield ":" + (w == null ? 0 : w.count(from, to)) + "\r\n";
             }
-            // Runs with the other shards paused, so it sees one moment of the whole keyspace. Like Redis, it walks every
-            // key: for tests and debugging, not for a hot path.
+            case "INFO" -> bulk(info(command.size() > 1 ? command.get(1).toLowerCase() : "all"));
             // Counts keys still held, as Redis does: a string whose time is up counts until it is removed.
             case "DBSIZE" -> {
                 long count = 0;
-                for (Shard shard : all) count += shard.store.size() + shard.lists.size() + shard.streams.size() + shard.windows.size() + shard.blooms.size();
+                for (Shard shard : all) count += shard.keyCount();
                 yield ":" + count + "\r\n";
             }
+            // Runs with the other shards paused, so it sees one moment of the whole keyspace. Like Redis, it walks every
+            // key: for tests and debugging, not for a hot path.
             case "KEYS" -> {
                 byte[] pattern = command.get(1).getBytes(StandardCharsets.UTF_8);
                 List<String> found = new ArrayList<>();
@@ -1039,6 +1051,47 @@ final class Shard implements Runnable {
                 if (Glob.matches(pattern, name.getBytes(StandardCharsets.UTF_8))) found.add(name);
             }
         }
+    }
+
+    // INFO's text, in Redis's layout: "# Section" headers, field:value lines, CRLF line ends. Sections are the ones
+    // Redis tools read most; the field names match Redis's where the meaning does.
+    String info(String section) {
+        boolean all = section.equals("all") || section.equals("everything") || section.equals("default");
+        long clients = 0, received = 0, commands = 0, keys = 0, expires = 0;
+        for (Shard shard : this.all) {
+            clients += shard.connectedClients.get();
+            received += shard.connectionsReceived.get();
+            commands += shard.commandsProcessed;
+            keys += shard.keyCount();
+            expires += shard.expiries.size();
+        }
+        StringBuilder out = new StringBuilder();
+        if (all || section.equals("server")) {
+            out.append("# Server\r\n").append("gratis_version:2\r\n")
+                    .append("process_id:").append(ProcessHandle.current().pid()).append("\r\n")
+                    .append("shards:").append(this.all.length).append("\r\n")
+                    .append("uptime_in_seconds:").append((System.currentTimeMillis() - STARTED) / 1000).append("\r\n")
+                    .append("java_version:").append(Runtime.version()).append("\r\n\r\n");
+        }
+        if (all || section.equals("clients")) {
+            out.append("# Clients\r\n").append("connected_clients:").append(clients).append("\r\n\r\n");
+        }
+        if (all || section.equals("stats")) {
+            out.append("# Stats\r\n").append("total_connections_received:").append(received).append("\r\n")
+                    .append("total_commands_processed:").append(commands).append("\r\n\r\n");
+        }
+        if ((all || section.equals("keyspace")) && keys > 0) {
+            out.append("# Keyspace\r\n").append("db0:keys=").append(keys).append(",expires=").append(expires)
+                    .append("\r\n\r\n");
+        } else if (section.equals("keyspace")) {
+            out.append("# Keyspace\r\n\r\n");
+        }
+        return out.toString();
+    }
+
+    // Keys of every type this shard holds, expired ones not yet freed included.
+    long keyCount() {
+        return store.size() + lists.size() + streams.size() + windows.size() + blooms.size();
     }
 
     // Removes a key of any type from this shard, with its expiry. A client blocked on a deleted list or stream stays
