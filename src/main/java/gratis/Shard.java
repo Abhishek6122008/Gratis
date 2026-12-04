@@ -727,14 +727,14 @@ final class Shard implements Runnable {
                 if (w == null && !type(command.get(1)).equals("none")) yield WRONG_TYPE;
                 yield ":" + (w == null ? 0 : w.count(from, to)) + "\r\n";
             }
-            // Runs with the other shards paused, so it sees one moment of the whole keyspace. Like Redis, it walks every
-            // key: for tests and debugging, not for a hot path.
             // Counts keys still held, as Redis does: a string whose time is up counts until it is removed.
             case "DBSIZE" -> {
                 long count = 0;
-                for (Shard shard : all) count += shard.store.size() + shard.lists.size() + shard.streams.size() + shard.windows.size() + shard.blooms.size();
+                for (Shard shard : all) count += shard.keyCount();
                 yield ":" + count + "\r\n";
             }
+            // Runs with the other shards paused, so it sees one moment of the whole keyspace. Like Redis, it walks every
+            // key: for tests and debugging, not for a hot path.
             case "KEYS" -> {
                 byte[] pattern = command.get(1).getBytes(StandardCharsets.UTF_8);
                 List<String> found = new ArrayList<>();
@@ -1039,6 +1039,11 @@ final class Shard implements Runnable {
                 if (Glob.matches(pattern, name.getBytes(StandardCharsets.UTF_8))) found.add(name);
             }
         }
+    }
+
+    // Keys of every type this shard holds, expired ones not yet freed included.
+    long keyCount() {
+        return store.size() + lists.size() + streams.size() + windows.size() + blooms.size();
     }
 
     // Removes a key of any type from this shard, with its expiry. A client blocked on a deleted list or stream stays
