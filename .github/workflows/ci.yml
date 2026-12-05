@@ -14,5 +14,15 @@ jobs:
           distribution: zulu
           java-version: '25'
           cache: maven
+      # Maven Central answers GitHub's runners with 429 Too Many Requests at times, so CI keeps everything it fetches
+      # from there in caches: setup-java caches the dependencies, and this caches what ./mvnw downloads (its jar and
+      # Maven 3.9.9). The runner's own Maven isn't used: it is a newer version whose default plugins aren't in the
+      # dependency cache, so it fetched them from Central on every run.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .mvn/wrapper/maven-wrapper.jar
+            ~/.m2/wrapper
+          key: maven-wrapper-${{ hashFiles('.mvn/wrapper/maven-wrapper.properties', 'mvnw') }}
       - name: Build and test
         run: ./mvnw -B verify

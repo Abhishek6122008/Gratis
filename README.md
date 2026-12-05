@@ -12,7 +12,7 @@ java -cp target/classes Main --port 6380
 
 ## Commands
 
-- Strings: `GET`, `SET` (with `NX`, `XX`, `GET`, `EX`, `PX`, `EXAT`, `PXAT`, `KEEPTTL`), `INCR`
+- Strings: `GET`, `SET` (with `NX`, `XX`, `GET`, `EX`, `PX`, `EXAT`, `PXAT`, `KEEPTTL`), `MGET`, `MSET`, `INCR`, `INCRBY`, `DECR`, `DECRBY`
 - Keys: `DEL`, `EXISTS`, `KEYS`, `DBSIZE`, `TYPE`, `EXPIRE`, `PEXPIRE`, `PERSIST`, `TTL`, `PTTL`
 - Lists: `RPUSH`, `LPUSH`, `LPOP`, `BLPOP`, `LLEN`, `LRANGE`
 - Streams: `XADD`, `XRANGE`, `XREAD` (with `BLOCK`)

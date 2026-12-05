@@ -39,6 +39,7 @@ final class Shard implements Runnable {
     static final byte[] NIL = "$-1\r\n".getBytes(StandardCharsets.US_ASCII);
     static final String NOT_AN_INTEGER = "-ERR value is not an integer or out of range\r\n";
     static final String SYNTAX_ERROR = "-ERR syntax error\r\n";
+    static final String OVERFLOW = "-ERR increment or decrement would overflow\r\n";
     // BF.ADD on a missing key makes a filter with RedisBloom's defaults.
     static final double DEFAULT_BLOOM_RATE = 0.01;
     static final long DEFAULT_BLOOM_CAPACITY = 100;
@@ -344,9 +345,14 @@ final class Shard implements Runnable {
             return ANY;
         }
         if (args.is(0, "KEYS")) return SPLIT; // it looks at every shard
-        if (args.is(0, "DEL") || args.is(0, "EXISTS")) {
+        if (args.is(0, "DEL") || args.is(0, "EXISTS") || args.is(0, "MGET")) {
             int owner = ANY;
             for (int i = 1; i < args.size(); i++) owner = combine(owner, shardOf(args, i));
+            return owner;
+        }
+        if (args.is(0, "MSET")) {
+            int owner = ANY;
+            for (int i = 1; i < args.size(); i += 2) owner = combine(owner, shardOf(args, i));
             return owner;
         }
         if (!args.is(0, "XREAD")) return shardOf(args, 1);
@@ -373,6 +379,11 @@ final class Shard implements Runnable {
 
     private int shardOf(Args args, int i) {
         return Slots.slot(args.array(i), args.offset(i), args.length(i)) % all.length;
+    }
+
+    // The shard that owns argument i's key: this one, or (while running across shards) another.
+    private Shard shardFor(Args args, int i) {
+        return all.length == 1 ? this : all[shardOf(args, i)];
     }
 
     private static boolean mayBlock(Args args) {
@@ -568,15 +579,29 @@ final class Shard implements Runnable {
             if (!returnOld) out.put(OK);
             return null;
         }
-        if (args.is(0, "INCR")) {
+        if (args.is(0, "INCR") || args.is(0, "DECR") || args.is(0, "INCRBY") || args.is(0, "DECRBY")) {
+            boolean by = args.is(0, "INCRBY") || args.is(0, "DECRBY");
+            if (args.size() != (by ? 3 : 2)) {
+                return "-ERR wrong number of arguments for '" + args.string(0).toLowerCase() + "' command\r\n";
+            }
+            long step = by ? args.number(2) : 1;
+            if (args.is(0, "DECR") || args.is(0, "DECRBY")) {
+                if (step == Long.MIN_VALUE) return OVERFLOW;
+                step = -step;
+            }
             Key key = args.key(1);
             byte[] current = get(key);
-            long value;
+            if (current == null && !type(args.string(1)).equals("none")) return WRONG_TYPE;
+            long now, value;
             try {
-                long now = current == null ? 0 : Long.parseLong(new String(current, StandardCharsets.US_ASCII));
-                value = Math.addExact(now, 1);
-            } catch (NumberFormatException | ArithmeticException e) {
+                now = current == null ? 0 : Long.parseLong(new String(current, StandardCharsets.US_ASCII));
+            } catch (NumberFormatException e) {
                 return NOT_AN_INTEGER;
+            }
+            try {
+                value = Math.addExact(now, step);
+            } catch (ArithmeticException e) {
+                return OVERFLOW;
             }
             byte[] digits = Long.toString(value).getBytes(StandardCharsets.US_ASCII);
             if (current == null) store.put(key.copy(), digits);
@@ -665,6 +690,29 @@ final class Shard implements Runnable {
                 else left = (expiresAt - System.currentTimeMillis() + 500) / 1000;
             }
             out.putInteger(left);
+            return null;
+        }
+        // Keys on several shards run with the others paused (see owner()), so each is read or written where it lives.
+        if (args.is(0, "MGET")) {
+            args.check(1);
+            out.put("*" + (args.size() - 1) + "\r\n");
+            for (int i = 1; i < args.size(); i++) {
+                byte[] value = shardFor(args, i).get(args.key(i)); // a list or other non-string reads as nil, as in Redis
+                if (value == null) out.put(NIL);
+                else out.putBulk(value, 0, value.length);
+            }
+            return null;
+        }
+        if (args.is(0, "MSET")) {
+            if (args.size() < 3 || args.size() % 2 == 0) {
+                return "-ERR wrong number of arguments for 'mset' command\r\n";
+            }
+            for (int i = 1; i < args.size(); i += 2) {
+                Shard owner = shardFor(args, i);
+                owner.delete(args.string(i)); // MSET replaces a key of any type, and drops its expiry, as in Redis
+                owner.store.put(args.key(i).copy(), args.bytes(i + 1));
+            }
+            out.put(OK);
             return null;
         }
         if (args.is(0, "PING")) {
