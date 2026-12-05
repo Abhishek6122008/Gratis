@@ -84,7 +84,7 @@ class BasicsTest extends ServerTest {
         assertEquals(OK, a.call("SET", "foo", "xyz"));
         assertEquals(NOT_AN_INTEGER, a.call("INCR", "foo"));
         assertEquals(OK, a.call("SET", "big", String.valueOf(Long.MAX_VALUE)));
-        assertEquals(NOT_AN_INTEGER, a.call("INCR", "big"));
+        assertEquals("-ERR increment or decrement would overflow\r\n", a.call("INCR", "big")); // Redis's words, not v1's
         assertEquals(bulk(String.valueOf(Long.MAX_VALUE)), a.call("GET", "big"));
     }
 

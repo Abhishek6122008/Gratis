@@ -39,6 +39,7 @@ final class Shard implements Runnable {
     static final byte[] NIL = "$-1\r\n".getBytes(StandardCharsets.US_ASCII);
     static final String NOT_AN_INTEGER = "-ERR value is not an integer or out of range\r\n";
     static final String SYNTAX_ERROR = "-ERR syntax error\r\n";
+    static final String OVERFLOW = "-ERR increment or decrement would overflow\r\n";
     // BF.ADD on a missing key makes a filter with RedisBloom's defaults.
     static final double DEFAULT_BLOOM_RATE = 0.01;
     static final long DEFAULT_BLOOM_CAPACITY = 100;
@@ -568,15 +569,29 @@ final class Shard implements Runnable {
             if (!returnOld) out.put(OK);
             return null;
         }
-        if (args.is(0, "INCR")) {
+        if (args.is(0, "INCR") || args.is(0, "DECR") || args.is(0, "INCRBY") || args.is(0, "DECRBY")) {
+            boolean by = args.is(0, "INCRBY") || args.is(0, "DECRBY");
+            if (args.size() != (by ? 3 : 2)) {
+                return "-ERR wrong number of arguments for '" + args.string(0).toLowerCase() + "' command\r\n";
+            }
+            long step = by ? args.number(2) : 1;
+            if (args.is(0, "DECR") || args.is(0, "DECRBY")) {
+                if (step == Long.MIN_VALUE) return OVERFLOW;
+                step = -step;
+            }
             Key key = args.key(1);
             byte[] current = get(key);
-            long value;
+            if (current == null && !type(args.string(1)).equals("none")) return WRONG_TYPE;
+            long now, value;
             try {
-                long now = current == null ? 0 : Long.parseLong(new String(current, StandardCharsets.US_ASCII));
-                value = Math.addExact(now, 1);
-            } catch (NumberFormatException | ArithmeticException e) {
+                now = current == null ? 0 : Long.parseLong(new String(current, StandardCharsets.US_ASCII));
+            } catch (NumberFormatException e) {
                 return NOT_AN_INTEGER;
+            }
+            try {
+                value = Math.addExact(now, step);
+            } catch (ArithmeticException e) {
+                return OVERFLOW;
             }
             byte[] digits = Long.toString(value).getBytes(StandardCharsets.US_ASCII);
             if (current == null) store.put(key.copy(), digits);
