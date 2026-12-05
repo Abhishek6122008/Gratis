@@ -28,14 +28,22 @@ WRAPPER_URL="https://repo.maven.apache.org/maven2/org/apache/maven/wrapper/maven
 
 if [ ! -f "$WRAPPER_JAR" ]; then
   echo "Downloading Maven Wrapper from $WRAPPER_URL ..."
+  # Into a temporary file, failing on HTTP errors, with retries: without -f, a 5xx or rate-limit page from Maven
+  # Central was saved as the jar, and Java then failed with "Could not find main class MavenWrapperMain".
+  PART="$WRAPPER_JAR.part"
   if command -v curl >/dev/null 2>&1; then
-    curl -sL -o "$WRAPPER_JAR" "$WRAPPER_URL"
+    curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o "$PART" "$WRAPPER_URL" || { rm -f "$PART"; FAILED=1; }
   elif command -v wget >/dev/null 2>&1; then
-    wget -q -O "$WRAPPER_JAR" "$WRAPPER_URL"
+    wget -q --tries=5 --waitretry=2 -O "$PART" "$WRAPPER_URL" || { rm -f "$PART"; FAILED=1; }
   else
     echo "ERROR: need curl or wget to download Maven Wrapper." >&2
     exit 1
   fi
+  if [ -n "$FAILED" ]; then
+    echo "ERROR: could not download $WRAPPER_URL" >&2
+    exit 1
+  fi
+  mv "$PART" "$WRAPPER_JAR"
 fi
 
 exec "$JAVA_EXE" \
