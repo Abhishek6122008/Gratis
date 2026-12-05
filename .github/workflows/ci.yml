@@ -14,5 +14,8 @@ jobs:
           distribution: zulu
           java-version: '25'
           cache: maven
+      # The runner's own Maven, not ./mvnw: the wrapper downloads itself and Maven from Maven Central on every run,
+      # and Central has been answering GitHub's runners with 429 Too Many Requests. Dependencies come from the
+      # setup-java cache. ./mvnw is still the way to build locally.
       - name: Build and test
-        run: ./mvnw -B verify
+        run: mvn -B verify
