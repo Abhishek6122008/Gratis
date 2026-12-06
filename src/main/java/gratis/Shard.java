@@ -692,6 +692,41 @@ final class Shard implements Runnable {
             out.putInteger(left);
             return null;
         }
+        if (args.is(0, "STRLEN") || args.is(0, "GETDEL")) {
+            if (args.size() != 2) {
+                return "-ERR wrong number of arguments for '" + args.string(0).toLowerCase() + "' command\r\n";
+            }
+            Key key = args.key(1);
+            byte[] value = get(key);
+            if (value == null && !type(args.string(1)).equals("none")) return WRONG_TYPE;
+            if (args.is(0, "STRLEN")) {
+                out.putInteger(value == null ? 0 : value.length);
+            } else if (value == null) {
+                out.put(NIL);
+            } else {
+                out.putBulk(value, 0, value.length); // copied into the reply before the key goes
+                store.remove(key);
+                if (!expiries.isEmpty()) expiries.remove(key);
+            }
+            return null;
+        }
+        if (args.is(0, "APPEND")) {
+            if (args.size() != 3) return "-ERR wrong number of arguments for 'append' command\r\n";
+            Key key = args.key(1);
+            byte[] old = get(key);
+            if (old == null && !type(args.string(1)).equals("none")) return WRONG_TYPE;
+            byte[] tail = args.bytes(2);
+            if (old == null) {
+                store.put(key.copy(), tail);
+                out.putInteger(tail.length);
+            } else {
+                byte[] joined = java.util.Arrays.copyOf(old, old.length + tail.length);
+                System.arraycopy(tail, 0, joined, old.length, tail.length);
+                store.replace(key, joined); // the key keeps its expiry, as in Redis
+                out.putInteger(joined.length);
+            }
+            return null;
+        }
         // Keys on several shards run with the others paused (see owner()), so each is read or written where it lives.
         if (args.is(0, "MGET")) {
             args.check(1);
