@@ -677,6 +677,52 @@ final class Shard implements Runnable {
             }
             return null;
         }
+        if (args.is(0, "EXPIRETIME") || args.is(0, "PEXPIRETIME")) {
+            if (args.size() != 2) {
+                return "-ERR wrong number of arguments for '" + args.string(0).toLowerCase() + "' command\r\n";
+            }
+            Key key = args.key(1);
+            long at;
+            if (get(key) == null && type(args.string(1)).equals("none")) {
+                at = -2;
+            } else {
+                Long expiresAt = expiries.isEmpty() ? null : expiries.get(key);
+                at = expiresAt == null ? -1 : args.is(0, "PEXPIRETIME") ? expiresAt : expiresAt / 1000;
+            }
+            out.putInteger(at);
+            return null;
+        }
+        // GETEX key [EX s | PX ms | EXAT t | PXAT t | PERSIST]: GET, then change the key's expiry.
+        if (args.is(0, "GETEX")) {
+            args.check(1);
+            long expiresAt = 0;
+            boolean persist = false;
+            if (args.size() == 3 && args.is(2, "PERSIST")) {
+                persist = true;
+            } else if (args.size() == 4) {
+                boolean seconds = args.is(2, "EX") || args.is(2, "EXAT"), at = args.is(2, "EXAT") || args.is(2, "PXAT");
+                if (!seconds && !at && !args.is(2, "PX")) return SYNTAX_ERROR;
+                long amount = args.number(3);
+                if (amount <= 0 || amount > MAX_EXPIRE / (seconds ? 1000 : 1)) {
+                    return "-ERR invalid expire time in 'getex' command\r\n";
+                }
+                long ms = seconds ? amount * 1000 : amount;
+                expiresAt = at ? ms : System.currentTimeMillis() + ms;
+            } else if (args.size() != 2) {
+                return SYNTAX_ERROR;
+            }
+            Key key = args.key(1);
+            byte[] value = get(key);
+            if (value == null) {
+                if (!type(args.string(1)).equals("none")) return WRONG_TYPE;
+                out.put(NIL);
+                return null;
+            }
+            out.putBulk(value, 0, value.length);
+            if (persist && !expiries.isEmpty()) expiries.remove(key);
+            if (expiresAt != 0) setExpiry(key, expiresAt);
+            return null;
+        }
         if (args.is(0, "TTL") || args.is(0, "PTTL")) {
             args.check(1);
             Key key = args.key(1);
