@@ -12,8 +12,8 @@ java -cp target/classes Main --port 6380
 
 ## Commands
 
-- Strings: `GET`, `SET` (with `NX`, `XX`, `GET`, `EX`, `PX`, `EXAT`, `PXAT`, `KEEPTTL`), `MGET`, `MSET`, `APPEND`, `STRLEN`, `GETDEL`, `INCR`, `INCRBY`, `DECR`, `DECRBY`
-- Keys: `DEL`, `EXISTS`, `KEYS`, `DBSIZE`, `TYPE`, `EXPIRE`, `PEXPIRE`, `PERSIST`, `TTL`, `PTTL`
+- Strings: `GET`, `SET` (with `NX`, `XX`, `GET`, `EX`, `PX`, `EXAT`, `PXAT`, `KEEPTTL`), `MGET`, `MSET`, `APPEND`, `STRLEN`, `GETDEL`, `GETEX`, `INCR`, `INCRBY`, `DECR`, `DECRBY`
+- Keys: `DEL`, `EXISTS`, `KEYS`, `DBSIZE`, `TYPE`, `EXPIRE`, `PEXPIRE`, `PERSIST`, `TTL`, `PTTL`, `EXPIRETIME`, `PEXPIRETIME`
 - Lists: `RPUSH`, `LPUSH`, `LPOP`, `BLPOP`, `LLEN`, `LRANGE`
 - Streams: `XADD`, `XRANGE`, `XREAD` (with `BLOCK`)
 - Bloom filters: `BF.RESERVE key error-rate capacity`, `BF.ADD`, `BF.MADD`, `BF.EXISTS`, `BF.MEXISTS`, answering as RedisBloom does. A filter doesn't grow: past its capacity the false-positive rate climbs.
