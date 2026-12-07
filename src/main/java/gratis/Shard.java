@@ -77,6 +77,8 @@ final class Shard implements Runnable {
     final Map<String, List<Entry>> streams = new HashMap<>();
     final Map<String, Window> windows = new HashMap<>();
     final Map<String, Bloom> blooms = new HashMap<>();
+    // Sets keep their members in the order they were added, so SMEMBERS is the same on every run.
+    final Map<String, java.util.LinkedHashSet<String>> sets = new HashMap<>();
     final List<Reader> readers = new ArrayList<>();
     boolean executing;
 
@@ -981,6 +983,50 @@ final class Shard implements Runnable {
                 c.blocked = true;
                 yield null;
             }
+            // Sets: SADD and SREM answer how many members they added or removed; a set that empties is gone, with its
+            // expiry, as in Redis.
+            case "SADD" -> {
+                String key = command.get(1);
+                command.get(2);
+                if (!sets.containsKey(key) && !type(key).equals("none")) yield WRONG_TYPE;
+                java.util.LinkedHashSet<String> set = sets.computeIfAbsent(key, k -> new java.util.LinkedHashSet<>());
+                int added = 0;
+                for (String member : command.subList(2, command.size())) if (set.add(member)) added++;
+                yield ":" + added + "\r\n";
+            }
+            case "SREM" -> {
+                String key = command.get(1);
+                command.get(2);
+                java.util.LinkedHashSet<String> set = sets.get(key);
+                if (set == null) yield type(key).equals("none") ? ":0\r\n" : WRONG_TYPE;
+                int removed = 0;
+                for (String member : command.subList(2, command.size())) if (set.remove(member)) removed++;
+                if (set.isEmpty()) {
+                    sets.remove(key);
+                    if (!expiries.isEmpty()) expiries.remove(Key.of(key));
+                }
+                yield ":" + removed + "\r\n";
+            }
+            case "SCARD", "SMEMBERS" -> {
+                if (command.size() != 2) yield "-ERR wrong number of arguments for '" + name.toLowerCase() + "' command\r\n";
+                java.util.LinkedHashSet<String> set = sets.get(command.get(1));
+                if (set == null && !type(command.get(1)).equals("none")) yield WRONG_TYPE;
+                if (name.equals("SCARD")) yield ":" + (set == null ? 0 : set.size()) + "\r\n";
+                yield array(set == null ? List.of() : List.copyOf(set));
+            }
+            case "SISMEMBER", "SMISMEMBER" -> {
+                boolean many = name.equals("SMISMEMBER");
+                if (command.size() < 3 || (!many && command.size() != 3)) {
+                    yield "-ERR wrong number of arguments for '" + name.toLowerCase() + "' command\r\n";
+                }
+                java.util.LinkedHashSet<String> set = sets.get(command.get(1));
+                if (set == null && !type(command.get(1)).equals("none")) yield WRONG_TYPE;
+                StringBuilder reply = new StringBuilder(many ? "*" + (command.size() - 2) + "\r\n" : "");
+                for (String member : command.subList(2, command.size())) {
+                    reply.append(set != null && set.contains(member) ? ":1\r\n" : ":0\r\n");
+                }
+                yield reply.toString();
+            }
             case "LRANGE" -> {
                 List<String> list = lists.getOrDefault(command.get(1), List.of());
                 int start = Math.max(0, index(Integer.parseInt(command.get(2)), list.size()));
@@ -1159,6 +1205,7 @@ final class Shard implements Runnable {
         if (streams.containsKey(key)) return "stream";
         if (windows.containsKey(key)) return "window";
         if (blooms.containsKey(key)) return "MBbloom--";
+        if (sets.containsKey(key)) return "set";
         return "none";
     }
 
@@ -1171,7 +1218,7 @@ final class Shard implements Runnable {
             byte[] name = key.toBytes();
             if (Glob.matches(pattern, name)) found.add(new String(name, StandardCharsets.UTF_8));
         }
-        for (Map<String, ?> other : List.of(lists, streams, windows, blooms)) {
+        for (Map<String, ?> other : List.of(lists, streams, windows, blooms, sets)) {
             for (String name : other.keySet()) {
                 if (!expiries.isEmpty()) {
                     Long expiresAt = expiries.get(Key.of(name));
@@ -1220,7 +1267,7 @@ final class Shard implements Runnable {
 
     // Keys of every type this shard holds, expired ones not yet freed included.
     long keyCount() {
-        return store.size() + lists.size() + streams.size() + windows.size() + blooms.size();
+        return store.size() + lists.size() + streams.size() + windows.size() + blooms.size() + sets.size();
     }
 
     // Removes a key of any type from this shard, with its expiry. A client blocked on a deleted list or stream stays
@@ -1239,6 +1286,7 @@ final class Shard implements Runnable {
         if (streams.remove(name) != null) found = true;
         if (windows.remove(name) != null) found = true;
         if (blooms.remove(name) != null) found = true;
+        if (sets.remove(name) != null) found = true;
         return found;
     }
 
