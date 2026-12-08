@@ -68,6 +68,7 @@ class SetsTest extends ServerTest {
         assertEquals(wrongType, a.call("SCARD", "str"));
         assertEquals(wrongType, a.call("SISMEMBER", "str", "x"));
         assertEquals(wrongType, a.call("SREM", "str", "x"));
+        assertEquals(wrongType, a.call("GET", "s"));
         assertEquals("-ERR wrong number of arguments for 'sadd' command\r\n", a.call("SADD", "s"));
         assertEquals("-ERR wrong number of arguments for 'sismember' command\r\n", a.call("SISMEMBER", "s", "x", "y"));
         assertEquals("-ERR wrong number of arguments for 'scard' command\r\n", a.call("SCARD", "s", "t"));

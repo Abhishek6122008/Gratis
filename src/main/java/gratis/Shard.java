@@ -531,8 +531,13 @@ final class Shard implements Runnable {
         }
         if (args.is(0, "GET")) {
             byte[] value = get(args.key(1));
-            if (value == null) out.put(NIL);
-            else out.putBulk(value, 0, value.length);
+            if (value == null) {
+                // Only a miss pays for the type check: a list, set or other non-string isn't nil, as in Redis.
+                if (!type(args.string(1)).equals("none")) return WRONG_TYPE;
+                out.put(NIL);
+            } else {
+                out.putBulk(value, 0, value.length);
+            }
             return null;
         }
         if (args.is(0, "SET")) {
