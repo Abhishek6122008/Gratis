@@ -4,7 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import org.junit.jupiter.api.Test;
 
-/** APPEND, STRLEN and GETDEL, as Redis answers them. */
+/** GET, APPEND, STRLEN and GETDEL, as Redis answers them. */
 class StringOpsTest extends ServerTest {
     static final String WRONG_TYPE = "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n";
 
@@ -53,5 +53,29 @@ class StringOpsTest extends ServerTest {
         assertEquals(WRONG_TYPE, a.call("GETDEL", "l"));
         assertEquals("-ERR wrong number of arguments for 'append' command\r\n", a.call("APPEND", "k"));
         assertEquals("-ERR wrong number of arguments for 'getdel' command\r\n", a.call("GETDEL", "k", "j"));
+    }
+
+    // GET of a key holding another type is an error, not nil: nil would tell the client the key doesn't exist.
+    @Test
+    void getOfANonStringIsWrongType() throws Exception {
+        RespClient a = client();
+        a.call("RPUSH", "l", "x");
+        a.call("SADD", "s", "x");
+        a.call("XADD", "st", "*", "f", "v");
+        a.call("BF.ADD", "b", "x");
+        a.call("WINCR", "w", "1000");
+        for (String key : new String[] {"l", "s", "st", "b", "w"}) assertEquals(WRONG_TYPE, a.call("GET", key), key);
+        assertEquals(NIL, a.call("GET", "missing"));
+        a.call("SET", "k", "v");
+        assertEquals(bulk("v"), a.call("GET", "k"));
+    }
+
+    // An expired string is gone: GET answers nil, not WRONGTYPE.
+    @Test
+    void getOfAnExpiredStringIsNil() throws Exception {
+        RespClient a = client();
+        a.call("SET", "k", "v", "PX", "100");
+        Thread.sleep(600);
+        assertEquals(NIL, a.call("GET", "k"));
     }
 }
