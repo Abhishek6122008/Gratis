@@ -193,7 +193,7 @@ final class Shard implements Runnable {
         try {
             SocketChannel channel = listener.accept();
             if (channel == null) return;
-            channel.configureBlocking(false);
+            configure(channel);
             Shard target = all[nextShard];
             nextShard = (nextShard + 1) % all.length;
             if (target == this) {
@@ -205,6 +205,16 @@ final class Shard implements Runnable {
         } catch (IOException e) {
             e.printStackTrace();
         }
+    }
+
+    /**
+     * Non-blocking, and replies go out at once (TCP_NODELAY, as Redis sets it). Without it, a client that pipelines
+     * commands as separate writes, as Lettuce does, can see a reply held back by Nagle's algorithm until the previous
+     * one is acknowledged, and the client delays that acknowledgement: about 40 ms on Linux.
+     */
+    static void configure(SocketChannel channel) throws IOException {
+        channel.configureBlocking(false);
+        channel.setOption(java.net.StandardSocketOptions.TCP_NODELAY, true);
     }
 
     private void register(SocketChannel channel) {
