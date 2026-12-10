@@ -694,6 +694,49 @@ final class Shard implements Runnable {
             }
             return null;
         }
+        // BF.SCANDUMP key iterator: one chunk of a filter, and the iterator for the next; [0, ""] when done. Start at 0.
+        if (args.is(0, "BF.SCANDUMP")) {
+            if (args.size() != 3) return "-ERR wrong number of arguments for 'bf.scandump' command\r\n";
+            String key = args.string(1);
+            purgeIfExpired(key);
+            Bloom f = blooms.get(key);
+            if (f == null) return type(key).equals("none") ? "-ERR not found\r\n" : WRONG_TYPE;
+            long iterator = args.number(2);
+            if (iterator < 0) return "-ERR invalid iterator\r\n";
+            out.put("*2\r\n");
+            if (iterator >= f.chunks()) {
+                out.putInteger(0);
+                out.putBulk(new byte[0], 0, 0);
+            } else {
+                byte[] chunk = f.chunk((int) iterator);
+                out.putInteger(iterator + 1);
+                out.putBulk(chunk, 0, chunk.length);
+            }
+            return null;
+        }
+        // BF.LOADCHUNK key iterator data: rebuilds a filter from BF.SCANDUMP's chunks, given in order with the iterator
+        // that came with each; the first (the header) makes the filter, so the key must not exist yet.
+        if (args.is(0, "BF.LOADCHUNK")) {
+            if (args.size() != 4) return "-ERR wrong number of arguments for 'bf.loadchunk' command\r\n";
+            String key = args.string(1);
+            purgeIfExpired(key);
+            long iterator = args.number(2);
+            byte[] data = args.bytes(3);
+            if (iterator == 1) {
+                if (!type(key).equals("none")) return "-ERR item exists\r\n";
+                Bloom f = Bloom.fromHeader(data);
+                if (f == null) return "-ERR invalid header\r\n";
+                blooms.put(key, f);
+            } else {
+                Bloom f = blooms.get(key);
+                if (f == null) return type(key).equals("none") ? "-ERR not found\r\n" : WRONG_TYPE;
+                if (iterator < 2 || iterator - 1 > Integer.MAX_VALUE || !f.load((int) (iterator - 1), data)) {
+                    return "-ERR invalid chunk\r\n";
+                }
+            }
+            out.put(OK);
+            return null;
+        }
         if (args.is(0, "EXPIRETIME") || args.is(0, "PEXPIRETIME")) {
             if (args.size() != 2) {
                 return "-ERR wrong number of arguments for '" + args.string(0).toLowerCase() + "' command\r\n";

@@ -17,7 +17,7 @@ java -cp target/classes Main --port 6380
 - Lists: `RPUSH`, `LPUSH`, `LPOP`, `BLPOP`, `LLEN`, `LRANGE`
 - Sets: `SADD`, `SREM`, `SCARD`, `SMEMBERS`, `SISMEMBER`, `SMISMEMBER`
 - Streams: `XADD`, `XRANGE`, `XREAD` (with `BLOCK`)
-- Bloom filters: `BF.RESERVE key error-rate capacity`, `BF.ADD`, `BF.MADD`, `BF.EXISTS`, `BF.MEXISTS`, answering as RedisBloom does. A filter doesn't grow: past its capacity the false-positive rate climbs.
+- Bloom filters: `BF.RESERVE key error-rate capacity`, `BF.ADD`, `BF.MADD`, `BF.EXISTS`, `BF.MEXISTS`, answering as RedisBloom does, and `BF.SCANDUMP` / `BF.LOADCHUNK` to copy a filter in chunks (Gratis's own format: a dump loads into Gratis, not RedisBloom). A filter doesn't grow: past its capacity the false-positive rate climbs.
 - Windowed counters (Gratis only): `WINCR key event-time-ms [BY n] [RETAIN ms]`, `WCOUNT key from-ms to-ms`. Events count by when they happened, not when they arrived; each key keeps `RETAIN` ms (default 24 h) behind its newest event.
 - Transactions: `MULTI`, `EXEC`, `DISCARD`
 - `PING`, `ECHO`, `INFO` (sections server, clients, stats and keyspace, summed over every shard)
