@@ -694,6 +694,49 @@ final class Shard implements Runnable {
             }
             return null;
         }
+        // BF.INFO key [CAPACITY | SIZE | FILTERS | ITEMS | EXPANSION] and BF.CARD key, answering as RedisBloom does.
+        // A Gratis filter is one filter that doesn't grow, so FILTERS is 1 and EXPANSION is nil.
+        if (args.is(0, "BF.INFO") || args.is(0, "BF.CARD")) {
+            boolean card = args.is(0, "BF.CARD");
+            if (args.size() != 2 && (card || args.size() != 3)) {
+                return "-ERR wrong number of arguments for '" + args.string(0).toLowerCase() + "' command\r\n";
+            }
+            String key = args.string(1);
+            purgeIfExpired(key);
+            Bloom f = blooms.get(key);
+            if (f == null && !type(key).equals("none")) return WRONG_TYPE;
+            if (card) {
+                out.putInteger(f == null ? 0 : f.added);
+                return null;
+            }
+            if (f == null) return "-ERR not found\r\n";
+            if (args.size() == 3) {
+                String field = args.string(2).toUpperCase();
+                switch (field) {
+                    case "CAPACITY" -> out.putInteger(f.capacity);
+                    case "SIZE" -> out.putInteger(f.sizeInBytes());
+                    case "FILTERS" -> out.putInteger(1);
+                    case "ITEMS" -> out.putInteger(f.added);
+                    case "EXPANSION" -> out.put(NIL);
+                    default -> {
+                        return "-ERR Invalid information value\r\n";
+                    }
+                }
+                return null;
+            }
+            out.put("*10\r\n");
+            putSimple(out, "Capacity");
+            out.putInteger(f.capacity);
+            putSimple(out, "Size");
+            out.putInteger(f.sizeInBytes());
+            putSimple(out, "Number of filters");
+            out.putInteger(1);
+            putSimple(out, "Number of items inserted");
+            out.putInteger(f.added);
+            putSimple(out, "Expansion rate");
+            out.put(NIL);
+            return null;
+        }
         // BF.SCANDUMP key iterator: one chunk of a filter, and the iterator for the next; [0, ""] when done. Start at 0.
         if (args.is(0, "BF.SCANDUMP")) {
             if (args.size() != 3) return "-ERR wrong number of arguments for 'bf.scandump' command\r\n";
@@ -1371,6 +1414,10 @@ final class Shard implements Runnable {
             }
         }
         return store.get(key);
+    }
+
+    private static void putSimple(Out out, String text) {
+        out.put("+" + text + "\r\n");
     }
 
     static String bulk(String value) {
