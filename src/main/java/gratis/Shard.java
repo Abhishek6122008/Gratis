@@ -357,7 +357,8 @@ final class Shard implements Runnable {
             return ANY;
         }
         if (args.is(0, "KEYS")) return SPLIT; // it looks at every shard
-        if (args.is(0, "DEL") || args.is(0, "EXISTS") || args.is(0, "MGET")) {
+        if (args.is(0, "DEL") || args.is(0, "EXISTS") || args.is(0, "MGET") || args.is(0, "SUNION")
+                || args.is(0, "SINTER")) {
             int owner = ANY;
             for (int i = 1; i < args.size(); i++) owner = combine(owner, shardOf(args, i));
             return owner;
@@ -885,6 +886,25 @@ final class Shard implements Runnable {
                 if (value == null) out.put(NIL);
                 else out.putBulk(value, 0, value.length);
             }
+            return null;
+        }
+        // SUNION and SINTER key [key ...]: members in any, or in every, set. A missing key is an empty set.
+        if (args.is(0, "SUNION") || args.is(0, "SINTER")) {
+            args.check(1);
+            boolean union = args.is(0, "SUNION");
+            java.util.LinkedHashSet<String> result = null;
+            for (int i = 1; i < args.size(); i++) {
+                Shard owner = shardFor(args, i);
+                String key = args.string(i);
+                owner.purgeIfExpired(key);
+                java.util.LinkedHashSet<String> set = owner.sets.get(key);
+                if (set == null && !owner.type(key).equals("none")) return WRONG_TYPE;
+                java.util.Set<String> members = set == null ? java.util.Set.of() : set;
+                if (result == null) result = new java.util.LinkedHashSet<>(members);
+                else if (union) result.addAll(members);
+                else result.retainAll(members);
+            }
+            out.put(array(List.copyOf(result)));
             return null;
         }
         if (args.is(0, "MSET")) {
