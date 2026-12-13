@@ -36,4 +36,38 @@ class SetAlgebraTest extends ServerTest {
             assertEquals(expected.toString(), a.call(keys));
         }
     }
+
+    @Test
+    void storeWritesTheResultAndCardCountsIt() throws Exception {
+        RespClient a = client();
+        a.call("SADD", "a", "1", "2", "3");
+        a.call("SADD", "b", "2", "3", "4");
+        assertEquals(integer(4), a.call("SUNIONSTORE", "u", "a", "b"));
+        assertEquals(integer(4), a.call("SCARD", "u"));
+        a.call("SET", "i", "a string, replaced");
+        assertEquals(integer(2), a.call("SINTERSTORE", "i", "a", "b"));
+        assertEquals("+set\r\n", a.call("TYPE", "i"));
+        assertEquals(integer(0), a.call("SINTERSTORE", "i", "a", "missing"));
+        assertEquals(integer(0), a.call("EXISTS", "i"), "an empty result deletes the destination");
+        assertEquals(integer(2), a.call("SINTERCARD", "2", "a", "b"));
+        assertEquals(integer(1), a.call("SINTERCARD", "2", "a", "b", "LIMIT", "1"));
+        assertEquals(integer(2), a.call("SINTERCARD", "2", "a", "b", "LIMIT", "0"));
+        assertEquals("-ERR numkeys should be greater than 0\r\n", a.call("SINTERCARD", "0", "a"));
+        assertEquals("-ERR Number of keys can't be greater than number of args\r\n", a.call("SINTERCARD", "3", "a", "b"));
+        assertEquals("-ERR syntax error\r\n", a.call("SINTERCARD", "1", "a", "b"));
+    }
+
+    @Test
+    void storeAcrossShards() throws Exception {
+        try (GratisServer sharded = GratisServer.start(4); RespClient a = sharded.client()) {
+            for (int i = 0; i < 12; i++) a.call("SADD", "k" + i, "m" + (i % 5));
+            String[] cmd = new String[14];
+            cmd[0] = "SUNIONSTORE";
+            cmd[1] = "all";
+            for (int i = 0; i < 12; i++) cmd[i + 2] = "k" + i;
+            assertEquals(integer(5), a.call(cmd));
+            assertEquals(integer(5), a.call("SCARD", "all"));
+            assertEquals(integer(1), a.call("SINTERCARD", "2", "k0", "k5"));
+        }
+    }
 }
