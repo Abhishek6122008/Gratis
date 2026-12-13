@@ -358,7 +358,7 @@ final class Shard implements Runnable {
         }
         if (args.is(0, "KEYS")) return SPLIT; // it looks at every shard
         if (args.is(0, "DEL") || args.is(0, "EXISTS") || args.is(0, "MGET") || args.is(0, "SUNION")
-                || args.is(0, "SINTER")) {
+                || args.is(0, "SINTER") || args.is(0, "SUNIONSTORE") || args.is(0, "SINTERSTORE")) {
             int owner = ANY;
             for (int i = 1; i < args.size(); i++) owner = combine(owner, shardOf(args, i));
             return owner;
@@ -366,6 +366,17 @@ final class Shard implements Runnable {
         if (args.is(0, "MSET")) {
             int owner = ANY;
             for (int i = 1; i < args.size(); i += 2) owner = combine(owner, shardOf(args, i));
+            return owner;
+        }
+        if (args.is(0, "SINTERCARD")) { // SINTERCARD numkeys key [key ...] [LIMIT n]: the keys follow the count
+            int owner = ANY;
+            int n;
+            try {
+                n = Integer.parseInt(args.string(1));
+            } catch (NumberFormatException e) {
+                return ANY; // answered with an error wherever it runs
+            }
+            for (int i = 2; i < Math.min(args.size(), 2 + Math.max(0, n)); i++) owner = combine(owner, shardOf(args, i));
             return owner;
         }
         if (!args.is(0, "XREAD")) return shardOf(args, 1);
@@ -889,11 +900,40 @@ final class Shard implements Runnable {
             return null;
         }
         // SUNION and SINTER key [key ...]: members in any, or in every, set. A missing key is an empty set.
-        if (args.is(0, "SUNION") || args.is(0, "SINTER")) {
-            args.check(1);
-            boolean union = args.is(0, "SUNION");
+        // SUNIONSTORE and SINTERSTORE destination key [key ...]: the same, written to destination (replacing whatever
+        // was there; an empty result deletes it), answering its size. SINTERCARD numkeys key [key ...] [LIMIT n]: the
+        // size of the intersection, stopping at n if n isn't 0.
+        if (args.is(0, "SUNION") || args.is(0, "SINTER") || args.is(0, "SUNIONSTORE") || args.is(0, "SINTERSTORE")
+                || args.is(0, "SINTERCARD")) {
+            boolean store = args.is(0, "SUNIONSTORE") || args.is(0, "SINTERSTORE"), card = args.is(0, "SINTERCARD");
+            boolean union = args.is(0, "SUNION") || args.is(0, "SUNIONSTORE");
+            int first = store ? 2 : 1, end = args.size();
+            long limit = 0;
+            if (card) {
+                long n;
+                try {
+                    n = Long.parseLong(args.string(1));
+                } catch (NumberFormatException | IndexOutOfBoundsException e) {
+                    return "-ERR numkeys should be greater than 0\r\n";
+                }
+                if (n <= 0) return "-ERR numkeys should be greater than 0\r\n";
+                if (n > args.size() - 2) return "-ERR Number of keys can't be greater than number of args\r\n";
+                first = 2;
+                end = (int) (2 + n);
+                if (args.size() == end + 2 && args.is(end, "LIMIT")) {
+                    try {
+                        limit = Long.parseLong(args.string(end + 1));
+                    } catch (NumberFormatException e) {
+                        return "-ERR LIMIT can't be negative\r\n";
+                    }
+                    if (limit < 0) return "-ERR LIMIT can't be negative\r\n";
+                } else if (args.size() != end) {
+                    return SYNTAX_ERROR;
+                }
+            }
+            args.check(first);
             java.util.LinkedHashSet<String> result = null;
-            for (int i = 1; i < args.size(); i++) {
+            for (int i = first; i < end; i++) {
                 Shard owner = shardFor(args, i);
                 String key = args.string(i);
                 owner.purgeIfExpired(key);
@@ -904,7 +944,17 @@ final class Shard implements Runnable {
                 else if (union) result.addAll(members);
                 else result.retainAll(members);
             }
-            out.put(array(List.copyOf(result)));
+            if (card) {
+                out.putInteger(limit == 0 ? result.size() : Math.min(limit, result.size()));
+            } else if (store) {
+                Shard owner = shardFor(args, 1);
+                String destination = args.string(1);
+                owner.delete(destination);
+                if (!result.isEmpty()) owner.sets.put(destination, result);
+                out.putInteger(result.size());
+            } else {
+                out.put(array(List.copyOf(result)));
+            }
             return null;
         }
         if (args.is(0, "MSET")) {
