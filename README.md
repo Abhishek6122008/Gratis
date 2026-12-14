@@ -1,6 +1,32 @@
-# redis-java
+# Gratis
 
-Building my own Redis from scratch in Java 😈
+A Redis-compatible server written from scratch in Java 25, with no dependencies: the RESP protocol, strings, lists, sets, streams, Bloom filters, expiry, transactions and sharding across event loops, plus windowed counters Redis doesn't have. It started as "building my own Redis" and is now what [MeshLedger](https://github.com/Abhishek6122008/MeshLedger) runs its exactly-once claims, risk counters and blocklist on.
+
+![Throughput against Redis 8](docs/img/throughput.svg)
+
+Pipelined, Gratis v2 keeps up with Redis 8 (SET 1.46M against 1.19M ops/s, GET 1.19M against 1.09M); one command at a time it reaches about 80% of Redis (103 to 106k against 131 to 139k). The v1 server it began as managed 18 to 23k ops/s pipelined, five times slower than without pipelining.
+
+How that was measured, so you can weigh it: `bench/quick.sh` (redis-benchmark from the Redis image, 50 connections, 100-byte values, 100,000 random keys, 3 runs each), with the server on two CPUs and the client on two others, in a 4-vCPU cloud container. Gratis ran with its default single shard (one event-loop thread, like Redis); its JVM's garbage collector and compiler can use the second CPU, which Redis doesn't need. For the careful comparison (memtier, 1 to 256 connections, Valkey too) see [bench/README.md](bench/README.md).
+
+What MeshLedger measured with it:
+- **Exactly once across 3 replicas** with the claims on Gratis: 500 payments × 3 copies, 500 ledger rows, books balanced.
+- **Claim latency** in the reconnect storm: p50 13.0 ms on Gratis against 13.5 ms on Redis.
+- **Risk counters** (`WINCR`/`WCOUNT` and sets): 0.37 ms per payment, after `TCP_NODELAY` cut a 40 ms stall to nothing.
+- **Blocklist** built with `BF.MADD` and shipped with `BF.SCANDUMP`: a Java copy of the filter gives identical bytes.
+
+## How it works
+
+```mermaid
+flowchart LR
+    C1["Clients"] --> A["Shard 0<br/>accepts, deals connections out"]
+    A --> S0["Shard 0 loop"] & S1["Shard 1 loop"] & SN["Shard N loop"]
+    S0 --- K0[("its keys:<br/>strings, lists, sets,<br/>streams, Bloom filters,<br/>windows, expiries")]
+    S1 --- K1[("its keys")]
+    SN --- KN[("its keys")]
+    S0 -. "command for another shard's key:<br/>handed over, answered there" .-> S1
+```
+
+Each shard is one thread with its own selector and its own keys, picked by the key's hash slot, so a command never takes a lock on the way. A connection lives on one shard; a command for a key elsewhere is handed to the shard that owns it, and a command over several shards' keys (`MGET`, `SUNION`, `MULTI`/`EXEC`) runs with the others paused. Replies are buffered per connection and flushed once per loop pass, which is what makes pipelining fast. [docs/ARCHITECTURE-v1.md](docs/ARCHITECTURE-v1.md) describes where it started.
 
 ## Run
 
@@ -31,3 +57,12 @@ Keys of every type can expire. Expired keys are freed in the background, soonest
 ```
 
 The tests start a real server on a free port for each test and talk to it over a socket. Needs JDK 25.
+
+## Reproduce the chart
+
+```sh
+bash bench/build-image.sh 39f0113            # prints gratis:39f0113 (v1, measured)
+bash bench/build-image.sh HEAD               # prints gratis:<sha>
+bash bench/quick.sh gratis:39f0113 gratis:<sha> redis > quick.csv
+python3 bench/quick_chart.py quick.csv docs/img/throughput.svg "v1 (39f0113)=gratis:39f0113" "Gratis v2 (<sha>)=gratis:<sha>" "Redis 8=redis"
+```
