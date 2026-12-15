@@ -66,3 +66,23 @@ bash bench/build-image.sh HEAD               # prints gratis:<sha>
 bash bench/quick.sh gratis:39f0113 gratis:<sha> redis > quick.csv
 python3 bench/quick_chart.py quick.csv docs/img/throughput.svg "v1 (39f0113)=gratis:39f0113" "Gratis v2 (<sha>)=gratis:<sha>" "Redis 8=redis"
 ```
+
+## Bounded cache
+
+Run `java -cp target/classes Main --maxmemory 1048576` for a 1 MiB dataset budget.
+Zero (the default) disables accounting and eviction. Use a separate, unlimited instance
+for MeshLedger claims, counters and filters. Eviction can discard any key with or without a TTL.
+
+Each shard gets an equal share (extra bytes go to the first shards). After each command,
+including each command inside EXEC, the owner evicts until within budget. A write can succeed
+and immediately disappear, particularly if larger than a shard's share. Each victim is the
+least recently touched of five random draws with replacement, or the oldest of all keys
+when there are five or fewer. XREAD and SINTERCARD don't refresh recency.
+`INFO memory` on a bounded instance reports maxmemory, used_memory_dataset and evicted_keys.
+
+This is a reproducible weight for cache experiments. Budget separately for JVM overhead,
+temporary allocations, clients, expiry queues and policy metadata. Charge 64 bytes plus
+key bytes per value, then raw string or Bloom bytes, 32 per occupied window timestamp,
+16 per stream entry and 16 plus twice the Java character count per list element, set member
+or stream field/value. Bounded mode rescans touched collections to compute their weight.
+Large writes allocate before eviction, so size the heap for peak requests too.
