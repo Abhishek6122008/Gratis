@@ -27,21 +27,29 @@ REDIS_IMAGE=${REDIS_IMAGE:-redis:8-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15
 MEMTIER_IMAGE=${MEMTIER_IMAGE:-redislabs/memtier_benchmark@sha256:41849040f6ea0b335c31ae532b1488ce47ea6e8c48a086d661f3d6953d3b599d}
 JFR=${JFR:-$HOME/.jdks/zulu-25/bin/jfr}
 PYTHON=${PYTHON:-python3}
-NETWORK=gratis-bench
-SERVER=gratis-bench-target
+NETWORK=gratis-profile-$$
+SERVER=$NETWORK-target
 
 image=$("$here/build-image.sh" "$ref")
 sha=${image#gratis:}
 OUT=${OUT:-$here/results/profile-$sha-p$pipeline-c$connections}
 mkdir -p "$OUT/classes"
-chmod 777 "$OUT"
-docker network inspect "$NETWORK" >/dev/null 2>&1 || docker network create "$NETWORK" >/dev/null
-trap 'docker rm -f "$SERVER" >/dev/null 2>&1 || true' EXIT
+OUT=$(cd "$OUT" && pwd)
+docker network create "$NETWORK" >/dev/null
+cid=
+container=
+cleanup() {
+  if [[ -n "$cid" ]]; then docker rm -f "$cid" >/dev/null; fi
+  if [[ -n "$container" ]]; then docker rm "$container" >/dev/null; fi
+  docker network rm "$NETWORK" >/dev/null
+}
+trap cleanup EXIT
 
 # The classes from the image run.sh measures, so both run the same bytes.
 container=$(docker create "$image")
 docker cp "$container:/app/." "$OUT/classes" >/dev/null
 docker rm "$container" >/dev/null
+container=
 
 memtier() {
   docker run --rm --network "$NETWORK" --cpuset-cpus "$CLIENT_CPUS" --user "$(id -u):$(id -g)" \
@@ -49,11 +57,10 @@ memtier() {
     --key-minimum=1 --key-maximum="$KEYS" --data-size="$DATA_SIZE" --hide-histogram "$@"
 }
 
-docker rm -f "$SERVER" >/dev/null 2>&1 || true
-docker run -d --name "$SERVER" --network "$NETWORK" --cpuset-cpus "$SERVER_CPUS" --memory "$SERVER_MEMORY" \
+cid=$(docker run -d --name "$SERVER" --network "$NETWORK" --cpuset-cpus "$SERVER_CPUS" --memory "$SERVER_MEMORY" \
   --user "$(id -u):$(id -g)" -v "$OUT/classes:/app:ro" -v "$OUT:/out" "$JDK_IMAGE" \
   java -Xms1g -Xmx1g -XX:+UnlockDiagnosticVMOptions -XX:+DebugNonSafepoints -Xlog:gc:file=/out/gc.log \
-  -cp /app Main --port 6379 >/dev/null
+  -cp /app Main --port 6379)
 for _ in $(seq 100); do
   docker run --rm --network "$NETWORK" "$REDIS_IMAGE" redis-cli -h "$SERVER" ping 2>/dev/null | grep -q PONG && break
   sleep 0.2
@@ -73,7 +80,8 @@ memtier --ratio="$RATIO" --key-pattern=R:R --threads="$threads" --clients="$clie
   --test-time="$PROFILE_TIME" --distinct-client-seed --json-out-file=memtier.json > "$OUT/memtier.log" 2>&1
 docker exec --user "$(id -u):$(id -g)" "$SERVER" jcmd 1 JFR.stop name=bench > "$OUT/jfr-stop.log" 2>&1
 docker logs "$SERVER" > "$OUT/server.log" 2>&1
-docker rm -f "$SERVER" >/dev/null
+docker rm -f "$cid" >/dev/null
+cid=
 
 # Text views from the JDK's own tool, and flame graphs.
 for view in cpu-time-hot-methods hot-methods allocation-by-site gc-pauses gc; do

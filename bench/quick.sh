@@ -13,16 +13,20 @@ SERVER_CPUS=${SERVER_CPUS:-2,3}
 CLIENT_CPUS=${CLIENT_CPUS:-0,1}
 RUNS=${RUNS:-3}
 REQUESTS=${REQUESTS:-300000}
-net=gratis-quick
-docker network create "$net" >/dev/null 2>&1 || true
+net=$(docker network create "gratis-quick-$$")
+server=
+cleanup() {
+  if [[ -n "$server" ]]; then docker rm -f "$server" >/dev/null; fi
+  docker network rm "$net" >/dev/null
+}
+trap cleanup EXIT
 echo "target,pipeline,run,test,rps,p50_ms"
 for target in "$@"; do
   image=$target
   [ "$target" = redis ] && image=$REDIS_IMAGE
   args=()
   [ "$target" = redis ] && args=(redis-server --save "" --appendonly no)
-  docker rm -f quick-server >/dev/null 2>&1 || true
-  docker run -d --name quick-server --network "$net" --cpuset-cpus "$SERVER_CPUS" --memory 2g "$image" "${args[@]}" >/dev/null
+  server=$(docker run -d --network "$net" --network-alias quick-server --cpuset-cpus "$SERVER_CPUS" --memory 2g "$image" "${args[@]}")
   for _ in $(seq 60); do
     docker run --rm --network "$net" "$REDIS_IMAGE" redis-cli -h quick-server ping 2>/dev/null | grep -q PONG && break
     sleep 1
@@ -34,5 +38,6 @@ for target in "$@"; do
         awk -v t="$target" -v p="$pipeline" -v r="$run" 'NR > 1 { gsub(/"/, ""); split($0, f, ","); print t "," p "," r "," f[1] "," f[2] "," f[5] }'
     done
   done
-  docker rm -f quick-server >/dev/null
+  docker rm -f "$server" >/dev/null
+  server=
 done
