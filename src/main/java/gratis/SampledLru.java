@@ -5,7 +5,7 @@ import java.util.HashMap;
 import java.util.concurrent.ThreadLocalRandom;
 
 /** One dense sample pool per shard. Swap the tail into a removed slot to avoid scanning sparse hash tables. */
-final class SampledLru {
+final class SampledLru extends Eviction {
     private static final int SAMPLES = 5;
     private static final class Slot {
         final Key key;
@@ -22,12 +22,9 @@ final class SampledLru {
     private final HashMap<Key, Slot> index = new HashMap<>();
     private final ArrayList<Slot> pool = new ArrayList<>();
     private long clock;
-    final long limit;
-    long used;
-    long evicted;
 
     SampledLru(long limit) {
-        this.limit = limit;
+        super(limit);
     }
 
     void record(Key key, long bytes) {
