@@ -40,16 +40,19 @@ REDIS_IMAGE=${REDIS_IMAGE:-redis:8-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15
 VALKEY_IMAGE=${VALKEY_IMAGE:-valkey/valkey:alpine@sha256:bf09d58e96d6b4524a15396b65b242bbe18beebbcc15a04d8ee75ddac62fae0b}
 MEMTIER_IMAGE=${MEMTIER_IMAGE:-redislabs/memtier_benchmark@sha256:41849040f6ea0b335c31ae532b1488ce47ea6e8c48a086d661f3d6953d3b599d}
 
-NETWORK=gratis-bench
-PREFIX=gratis-bench-
+NETWORK=gratis-bench-$$
+PREFIX=$NETWORK-
 
 [ $# -gt 0 ] || { sed -n '2,15p' "$0"; exit 1; }
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd) # docker -v takes a relative path as a volume name, so make it absolute
-docker network inspect "$NETWORK" >/dev/null 2>&1 || docker network create "$NETWORK" >/dev/null
-cleanup() { docker ps -aq --filter "name=^$PREFIX" | xargs -r docker rm -f >/dev/null 2>&1 || true; }
+docker network create "$NETWORK" >/dev/null
+containers=()
+cleanup() {
+  if (( ${#containers[@]} )); then docker rm -f "${containers[@]}" >/dev/null; fi
+  docker network rm "$NETWORK" >/dev/null
+}
 trap cleanup EXIT
-cleanup
 
 memtier() { # server, then memtier options
   local server=$1
@@ -92,8 +95,10 @@ start_server() { # target: starts it with the shared limits and waits until it a
       ;;
     *) echo "unknown target: $target" >&2; exit 1 ;;
   esac
-  docker run -d --name "$server" --network "$NETWORK" --cpuset-cpus "$SERVER_CPUS" --memory "$SERVER_MEMORY" \
-    "${env[@]}" "${cmd[@]}" >/dev/null
+  local cid
+  cid=$(docker run -d --name "$server" --network "$NETWORK" --cpuset-cpus "$SERVER_CPUS" --memory "$SERVER_MEMORY" \
+    "${env[@]}" "${cmd[@]}")
+  containers+=("$cid")
   echo "$target image: ${cmd[0]} $(docker image inspect "${cmd[0]}" --format '{{.Id}}') ${env[*]}" >> "$OUT/meta.txt"
   for _ in $(seq 100); do
     alive "$server" && return

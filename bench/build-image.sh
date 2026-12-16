@@ -6,8 +6,9 @@ ref=${1:?usage: build-image.sh REF}
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(git -C "$here" rev-parse --show-toplevel)
 sha=$(git -C "$repo" rev-parse --short=7 "$ref^{commit}")
-work=$(mktemp -d)
-trap 'git -C "$repo" worktree remove --force "$work/tree" 2>/dev/null; rm -rf "$work"' EXIT
-git -C "$repo" worktree add --detach --quiet "$work/tree" "$sha"
-docker build --quiet --tag "gratis:$sha" --file "$here/Dockerfile" "$work/tree" >/dev/null
+mkdir -p "$here/results"
+work=$(mktemp -d "$here/results/build.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+git -C "$repo" archive "$sha" src/main/java | tar -x -C "$work"
+docker build --quiet --tag "gratis:$sha" --file "$here/Dockerfile" "$work" >/dev/null
 echo "gratis:$sha"

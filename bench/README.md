@@ -3,11 +3,11 @@
 Gratis at any git ref against Redis and Valkey, with memtier_benchmark, one server at a time.
 
 ```sh
-bench/run.sh gratis@39f0113 gratis@v2 redis valkey      # about 20 minutes per target with the defaults
+bench/run.sh gratis@39f0113 gratis@HEAD redis valkey      # about 20 minutes per target with the defaults
 .venv/bin/python bench/report.py bench/results/<run>    # report.md + charts in that directory (needs matplotlib)
 ```
 
-- **Targets.** `gratis@REF` builds an image from that ref's sources with `build-image.sh` (a git worktree, JDK 25
+- **Targets.** `gratis@REF` builds an image from that ref's sources with `build-image.sh` (an archive of committed Java sources, JDK 25
   pinned by digest, `-Xms1g -Xmx1g`). Options after a comma: `shards=N` starts it with `--shards N`, and `zgc` uses
   generational ZGC instead of G1, as in `gratis@v2,shards=4,zgc`. `redis` and `valkey` are pinned by digest in
   `run.sh`, with persistence off (`--save "" --appendonly no`), because Gratis has none.
@@ -57,3 +57,55 @@ summaries (`view-*.txt`).
   after the recording starts (each connection's 64 KB buffer) come out far heavier than they are.
 - async-profiler would also show native and kernel frames. JFR stops at the Java frame that makes the system call
   (`SocketDispatcher.write0`), which is enough to see the cost of each call.
+
+See the [six-target mixed workload](day30.md) for throughput and tail latency, including where Redis wins.
+
+## Record the engine comparison in 90 seconds
+
+From a fresh checkout with full history, Docker and JDK 25, run the following
+off camera. Set SERVER_CPUS and CLIENT_CPUS to disjoint CPU lists if needed.
+
+```bash
+./mvnw -B clean verify
+bench/demo.sh prepare
+bench/demo.sh 1
+bench/demo.sh 16
+```
+
+Prepare builds committed sources at 39f0113 and HEAD, runs the pinned Redis
+client against each target in turn, and saves quick.csv and throughput.svg
+under bench/results/demo. This is a replay of those runs. Use the actual
+tables when narrating. The server has the default single shard and no memory
+limit. This workload measures throughput with no eviction pressure.
+
+| Time | Screen and narration |
+|---|---|
+| 0–15 s | Open the SVG. “I built the server in Java. The same Redis client sends 300,000 operations per command, 100-byte values, 50 connections and 100,000 random keys.” |
+| 15–35 s | Run `bench/demo.sh 1`. Read GET medians and ranges for v2 and Redis. Point out overlapping ranges. “One command per round trip leaves the client waiting on the network.” |
+| 35–55 s | Run `bench/demo.sh 16` alongside the first table. Compare v1, v2 and Redis SET rates. “The client sends 16 commands before waiting. Look at what happened to v1.” |
+| 55–75 s | Open `Shard.process` and `markPending`. “The event loop parses a run of commands and buffers replies. It can drain writes together and resume after partial writes.” |
+| 75–90 s | Return to both tables. “These are five-run medians on one machine. Redis can win at other connection counts. For mixed traffic I use a separate interleaved memtier comparison.” |
+
+### Recorded quick check
+
+2026-12-16 on an i5-10300H, server CPUs 2,3 and client CPUs 0,1.
+`bench/demo.sh prepare` with HEAD accc5ed. Five runs, ops/s, median (min–max).
+Local background activity included a Kafka integration test during v1.
+These are separate SET and GET runs. The client and workload differ from memtier.
+
+| Pipeline | Command | v1 with crash fixes | Gratis accc5ed | Redis 8 |
+|---|---|---:|---:|---:|
+| 1 | GET | 111,899 (110,011–112,613) | 121,017 (119,952–121,902) | 117,463 (115,296–121,359) |
+| 1 | SET | 115,252 (113,250–117,878) | 122,050 (118,765–124,224) | 120,144 (119,522–127,065) |
+| 16 | GET | 19,776 (19,673–19,906) | 1,351,351 (1,315,790–1,395,349) | 898,204 (867,052–909,091) |
+| 16 | SET | 19,356 (19,312–19,370) | 1,171,875 (1,127,820–1,190,476) | 937,500 (911,854–952,381) |
+
+**Resume bullet** — Built a Java 25 RESP server with sharded event loops and
+batched replies, measuring 1.35M GET/s and 1.17M SET/s at pipeline depth 16
+in separate five-run local tests with 50 clients.
+
+For the parser alone, `JAVA_HOME=~/.jdks/zulu-25 bench/jmh.sh ParseBenchmark -prof gc -rf json -rff bench/results/parse.json`
+measured 16 commands per operation. Over three forks of five measurements each,
+the median was 533 ns (491–618) versus 2,619 ns (2,519–2,794) in the v1 parser,
+with median normalized allocation 0.004 versus 8,808 B/op. This excludes sockets
+and command execution.

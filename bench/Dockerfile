@@ -1,4 +1,4 @@
-# Gratis at any git ref, built from that ref's sources. build-image.sh passes a git worktree as the build context,
+# Gratis at any git ref, built from that ref's sources. build-image.sh passes an archive as the build context,
 # so this file (from the current checkout) also builds refs that predate it, like v1-baseline.
 # Base images pinned by digest: Temurin 25.0.5+8, the same builds bench/profile.sh uses.
 FROM eclipse-temurin:25-jdk@sha256:83f4a7fc27df94dcc7b8de04d14cbbba8da14406f921e966969c3b09000aa507 AS build
