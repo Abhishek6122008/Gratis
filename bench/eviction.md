@@ -44,3 +44,25 @@ earn up to three more trips around the queue. Each trip consumes one hit.
 Linked hash maps allow deletion and expiry without scanning the queues.
 
 S3-FIFO wins from 128 through 1024 KiB. LRU wins below that range and the two tie at 2048 KiB.
+
+## Offline reuse prediction
+
+Run `bench/trace.sh reuse` after the clean build. Sample one uniformly
+random key from all keys seen so far every eight reads. Predict how many
+reads until its next access, capped at 1,024. The first 70% trains the model.
+Discard samples whose observation window crosses the split or end of file.
+No holdout label feeds back into training.
+
+Compare a histogram of time since last access with the equally weighted
+mean of five histograms adding access count, age since admission, byte
+weight and last inter-access gap. Each uses 16 log₂ buckets with zero
+separate and four pseudo-observations at the horizon to stabilize sparse
+buckets. The online learner tracks pending samples even after eviction and
+waits the full horizon before training so fast returns cannot dominate the
+newest batch. It refreshes estimates every 128 labels.
+
+On December 17, seeds 1–5 gave 3,584 test samples each. Median root mean
+squared error in reads (range) was **197.83 (195.18–200.71)** for recency
+and **205.70 (198.95–206.76)** for five features. Recency won on every seed.
+These are different samples of one trace. Resident-only training under
+memory pressure can produce a different distribution.
