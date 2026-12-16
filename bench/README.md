@@ -111,3 +111,5 @@ with median normalized allocation 0.004 versus 8,808 B/op. This excludes sockets
 and command execution.
 
 See [cache-aside replay](eviction.md) for hit rates by memory budget.
+
+See [event-time counters](windows.md) for the Redis sorted-set comparison.
