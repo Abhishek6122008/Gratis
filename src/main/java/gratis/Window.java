@@ -9,7 +9,7 @@ import java.util.TreeMap;
  * where it happened. The window keeps {@link #retain} ms behind the newest event it has seen and forgets the rest, so
  * a key's memory is bounded however long it lives. An event already older than that is refused, not silently dropped.
  */
-final class Window {
+final class Window implements Counter {
     static final long DEFAULT_RETAIN = 24 * 60 * 60 * 1000L;
 
     long retain = DEFAULT_RETAIN;
@@ -28,7 +28,7 @@ final class Window {
         return true;
     }
 
-    int buckets() { return counts.size(); }
+    public long weight() { return 32L * counts.size(); }
 
     /** Events that happened in [from, to], both ends included. */
     long count(long from, long to) {

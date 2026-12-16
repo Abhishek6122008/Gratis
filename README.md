@@ -45,6 +45,17 @@ java -cp target/classes Main --port 6380
 - Streams: `XADD`, `XRANGE`, `XREAD` (with `BLOCK`)
 - Bloom filters: `BF.RESERVE key error-rate capacity`, `BF.ADD`, `BF.MADD`, `BF.EXISTS`, `BF.MEXISTS`, `BF.INFO`, `BF.CARD`, answering as RedisBloom does, and `BF.SCANDUMP` / `BF.LOADCHUNK` to copy a filter in chunks (Gratis's own format: a dump loads into Gratis, not RedisBloom). A filter doesn't grow: past its capacity the false-positive rate climbs.
 - Windowed counters (Gratis only): `WINCR key event-time-ms [BY n] [RETAIN ms]`, `WCOUNT key from-ms to-ms`. Events count by when they happened, not when they arrived; each key keeps `RETAIN` ms (default 24 h) behind its newest event.
+- Fixed-size counters: `WINCR key windowMs buckets [BY n] [AT ms]`, `WCOUNT key [AT ms]`.
+  Omit AT for server time. Use 1–65,536 equal-width buckets dividing a positive
+  window exactly. The first write fixes the mode and size until deletion.
+  For example, `WINCR alice 60000 60 AT 120100` increments the second starting
+  at 120000. The reply totals the newest second and 59 preceding seconds.
+  An event before second 61 is now too late. WCOUNT sums retained buckets
+  ending with the entire second containing AT, including any later events
+  within that second. Historical queries cannot recover discarded buckets.
+  Reads leave the high-water mark alone. One ring uses two longs per bucket
+  and scans at most that many buckets per command. MeshLedger uses the exact
+  range mode above for signed payments.
 - Transactions: `MULTI`, `EXEC`, `DISCARD`
 - `PING`, `ECHO`, `INFO` (sections server, clients, stats and keyspace, summed over every shard)
 
