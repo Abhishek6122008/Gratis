@@ -28,6 +28,8 @@ final class Window {
         return true;
     }
 
+    int buckets() { return counts.size(); }
+
     /** Events that happened in [from, to], both ends included. */
     long count(long from, long to) {
         if (from > to) return 0;

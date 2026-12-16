@@ -113,7 +113,14 @@ final class Shard implements Runnable {
         }
     }
 
+    private final SampledLru memory;
+
     Shard(int id) throws IOException {
+        this(id, 0);
+    }
+
+    Shard(int id, long limit) throws IOException {
+        memory = limit == 0 ? null : new SampledLru(limit);
         this.id = id;
         selector = Selector.open();
     }
@@ -540,7 +547,64 @@ final class Shard implements Runnable {
             out.position(mark);
             reply = "-ERR " + e.getMessage() + "\r\n";
         }
+        if (memory != null && c.queue == null && args.size() > 1) account(args);
         if (reply != null) out.put(reply);
+    }
+
+    // Charge the final state only, including commands within EXEC. Multi-key commands already own all
+    // the shards they touch. Finish accounting every write before choosing a victim for MSET.
+    private void account(Args args) {
+        int end = 2;
+        int step = 1;
+        if (args.is(0, "MSET")) {
+            end = args.size();
+            step = 2;
+        } else if (args.is(0, "DEL") || args.is(0, "MGET") || args.is(0, "EXISTS")
+                || args.is(0, "SUNION") || args.is(0, "SINTER")
+                || args.is(0, "SUNIONSTORE") || args.is(0, "SINTERSTORE")) {
+            end = args.size();
+        } else if (args.is(0, "INFO") || args.is(0, "KEYS") || args.is(0, "DBSIZE")
+                || args.is(0, "PING") || args.is(0, "ECHO") || args.is(0, "XREAD")
+                || args.is(0, "SINTERCARD") || args.is(0, "EXEC") || args.is(0, "DISCARD")) {
+            return;
+        }
+        for (int i = 1; i < end; i += step) {
+            Shard shard = shardFor(args, i);
+            Key key = args.key(i);
+            shard.memory.record(key, shard.weight(key, args.string(i)));
+        }
+        for (int i = 1; i < end; i += step) shardFor(args, i).trim();
+    }
+
+    private void trim() {
+        while (memory.used > memory.limit) {
+            Key key = memory.victim();
+            memory.remove(key);
+            expiries.remove(key);
+            store.remove(key);
+            removeOtherTypes(new String(key.toBytes(), StandardCharsets.UTF_8));
+        }
+    }
+
+    private static long textBytes(Iterable<String> values) {
+        long bytes = 0;
+        for (String value : values) bytes += 16L + 2L * value.length();
+        return bytes;
+    }
+
+    private long weight(Key key, String name) {
+        long base = 64L + key.length();
+        byte[] value = store.get(key);
+        long bytes = value == null ? 0 : base + value.length;
+        if (lists.containsKey(name)) bytes += base + textBytes(lists.get(name));
+        if (sets.containsKey(name)) bytes += base + textBytes(sets.get(name));
+        if (blooms.containsKey(name)) bytes += base + blooms.get(name).sizeInBytes();
+        if (windows.containsKey(name)) bytes += base + 32L * windows.get(name).buckets();
+        if (streams.containsKey(name)) {
+            bytes += base;
+            for (Entry e : streams.get(name)) bytes += 16 + textBytes(e.fields());
+        }
+        return bytes;
     }
 
     // The string commands are the hot path (memtier sends only SET and GET). They read their arguments as bytes, write
@@ -1270,6 +1334,7 @@ final class Shard implements Runnable {
             Deadline d = deadlines.poll();
             Long current = expiries.get(d.key());
             if (current != null && current == d.at()) {
+                if (memory != null) memory.remove(d.key());
                 store.remove(d.key());
                 expiries.remove(d.key());
                 removeOtherTypes(new String(d.key().toBytes(), StandardCharsets.UTF_8));
@@ -1420,6 +1485,16 @@ final class Shard implements Runnable {
                     .append("uptime_in_seconds:").append((System.currentTimeMillis() - STARTED) / 1000).append("\r\n")
                     .append("java_version:").append(Runtime.version()).append("\r\n\r\n");
         }
+        if (memory != null && (all || section.equals("memory"))) {
+            long used = 0, limit = 0, evicted = 0;
+            for (Shard shard : this.all) {
+                used += shard.memory.used;
+                limit += shard.memory.limit;
+                evicted += shard.memory.evicted;
+            }
+            out.append("# Memory\r\n").append("used_memory_dataset:").append(used)
+                    .append("\r\nmaxmemory:").append(limit).append("\r\nevicted_keys:").append(evicted).append("\r\n\r\n");
+        }
         if (all || section.equals("clients")) {
             out.append("# Clients\r\n").append("connected_clients:").append(clients).append("\r\n\r\n");
         }
@@ -1445,6 +1520,7 @@ final class Shard implements Runnable {
     // blocked.
     boolean delete(String name) {
         Key key = Key.of(name);
+        if (memory != null) memory.remove(key);
         boolean found = get(key) != null;
         if (found) store.remove(key);
         if (!expiries.isEmpty()) expiries.remove(key);
@@ -1479,6 +1555,7 @@ final class Shard implements Runnable {
         if (!expiries.isEmpty()) {
             Long expiresAt = expiries.get(key);
             if (expiresAt != null && System.currentTimeMillis() >= expiresAt) {
+                if (memory != null) memory.remove(key);
                 store.remove(key);
                 expiries.remove(key);
             }

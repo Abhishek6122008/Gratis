@@ -21,13 +21,16 @@ public final class Server {
     public static void main(String[] args) throws IOException {
         int port = 6379;
         int count = 1;
+        long limit = 0;
         for (int i = 0; i + 1 < args.length; i++) {
+            if (args[i].equals("--maxmemory")) limit = Long.parseLong(args[i + 1]);
             if (args[i].equals("--port")) port = Integer.parseInt(args[i + 1]);
             if (args[i].equals("--shards")) count = Integer.parseInt(args[i + 1]);
         }
         if (count < 1) throw new IllegalArgumentException("--shards must be at least 1");
+        if (limit < 0 || (limit > 0 && limit < count)) throw new IllegalArgumentException("invalid maxmemory");
         Shard[] shards = new Shard[count];
-        for (int i = 0; i < count; i++) shards[i] = new Shard(i);
+        for (int i = 0; i < count; i++) shards[i] = new Shard(i, limit / count + (i < limit % count ? 1 : 0));
         ReentrantLock acrossShards = new ReentrantLock();
         for (Shard shard : shards) shard.join(shards, acrossShards);
         ServerSocketChannel listener = ServerSocketChannel.open();

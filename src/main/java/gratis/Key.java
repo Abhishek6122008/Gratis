@@ -35,6 +35,8 @@ public final class Key {
         return new Key().set(Arrays.copyOfRange(bytes, offset, offset + length), 0, length);
     }
 
+    int length() { return length; }
+
     /** A copy of the key's bytes. */
     public byte[] toBytes() {
         return Arrays.copyOfRange(bytes, offset, offset + length);

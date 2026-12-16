@@ -19,10 +19,14 @@ final class GratisServer implements AutoCloseable {
     }
 
     static GratisServer start(int shards) throws IOException, InterruptedException {
+        return start(shards, 0);
+    }
+
+    static GratisServer start(int shards, long limit) throws IOException, InterruptedException {
         int port = freePort();
         String java = ProcessHandle.current().info().command().orElse("java");
         Process process = new ProcessBuilder(java, "-cp", System.getProperty("java.class.path"), "Main", "--port",
-                String.valueOf(port), "--shards", String.valueOf(shards))
+                String.valueOf(port), "--shards", String.valueOf(shards), "--maxmemory", String.valueOf(limit))
                 .redirectErrorStream(true)
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                 .start();
