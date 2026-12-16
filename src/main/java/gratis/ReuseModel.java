@@ -24,7 +24,7 @@ final class ReuseModel {
                     | bucket(size) << 12 | bucket(gap) << 16;
         }
 
-        private static int bucket(long value) {
+        static int bucket(long value) {
             return Math.min(15, 64 - Long.numberOfLeadingZeros(value));
         }
     }

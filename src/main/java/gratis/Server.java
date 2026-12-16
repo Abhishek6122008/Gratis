@@ -22,13 +22,9 @@ public final class Server {
         int port = 6379;
         int count = 1;
         long limit = 0;
-        boolean fifo = false;
+        Eviction.Policy policy = Eviction.Policy.LRU;
         for (int i = 0; i + 1 < args.length; i++) {
-            if (args[i].equals("--eviction")) fifo = switch (args[i + 1]) {
-                case "s3fifo" -> true;
-                case "lru" -> false;
-                default -> throw new IllegalArgumentException("expected lru or s3fifo");
-            };
+            if (args[i].equals("--eviction")) policy = Eviction.Policy.parse(args[i + 1]);
             if (args[i].equals("--maxmemory")) limit = Long.parseLong(args[i + 1]);
             if (args[i].equals("--port")) port = Integer.parseInt(args[i + 1]);
             if (args[i].equals("--shards")) count = Integer.parseInt(args[i + 1]);
@@ -36,7 +32,7 @@ public final class Server {
         if (count < 1) throw new IllegalArgumentException("--shards must be at least 1");
         if (limit < 0 || (limit > 0 && limit < count)) throw new IllegalArgumentException("invalid maxmemory");
         Shard[] shards = new Shard[count];
-        for (int i = 0; i < count; i++) shards[i] = new Shard(i, limit / count + (i < limit % count ? 1 : 0), fifo);
+        for (int i = 0; i < count; i++) shards[i] = new Shard(i, limit / count + (i < limit % count ? 1 : 0), policy);
         ReentrantLock acrossShards = new ReentrantLock();
         for (Shard shard : shards) shard.join(shards, acrossShards);
         ServerSocketChannel listener = ServerSocketChannel.open();
