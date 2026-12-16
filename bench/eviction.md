@@ -1,6 +1,6 @@
 # Cache-aside replay
 
-With Zulu 25, curl and sha256sum, run from a clean checkout.
+With Zulu 25.0.4.1+1, curl and sha256sum, run from a clean checkout.
 
 ```bash
 export JAVA_HOME=$HOME/.jdks/zulu-25
@@ -22,15 +22,19 @@ The CSV gives median and extreme hit counts over five runs per budget.
 
 ## 17 December 2026 · 98,979 reads
 
-| KiB | Sampled LRU hit % (median, min–max) | S3-FIFO hit % (all five) |
-|---:|---:|---:|
-| 32 | 30.10 (30.06–30.21) | 23.15 |
-| 64 | 40.56 (40.52–40.62) | 37.33 |
-| 128 | 54.50 (54.42–54.54) | 57.01 |
-| 256 | 71.90 (71.79–71.97) | 75.96 |
-| 512 | 86.86 (86.84–86.96) | 89.27 |
-| 1024 | 94.42 (94.38–94.46) | 94.91 |
-| 2048 | 95.95 (95.95–95.95) | 95.95 |
+![Hit rates by budget](../docs/img/eviction.svg)
+
+Hit percentages show median (min–max). S3-FIFO gave identical counts on all five runs.
+
+| KiB | Sampled LRU | S3-FIFO | Learned |
+|---:|---:|---:|---:|
+| 32 | 30.12 (30.03–30.22) | 23.15 | 30.44 (29.79–30.60) |
+| 64 | 40.59 (40.52–40.61) | 37.33 | 40.40 (40.24–40.62) |
+| 128 | 54.49 (54.45–54.51) | 57.01 | 54.51 (54.43–54.69) |
+| 256 | 71.84 (71.77–71.90) | 75.96 | 72.39 (72.13–72.46) |
+| 512 | 86.89 (86.79–86.93) | 89.27 | 87.62 (87.55–87.63) |
+| 1024 | 94.42 (94.39–94.46) | 94.91 | 94.65 (94.64–94.67) |
+| 2048 | 95.95 | 95.95 | 95.95 |
 
 ## S3-FIFO
 
@@ -78,9 +82,21 @@ The LRU baseline draws five, so a difference cannot be attributed solely to
 learning. Negative lookups do not advance this clock.
 
 ```bash
-for policy in lru s3fifo learned; do bench/trace.sh "$policy"; done
+mkdir -p bench/results
+for policy in lru s3fifo learned; do bench/trace.sh "$policy" >"bench/results/$policy.csv"; done
+python3 bench/eviction_chart.py
 ```
 
 Each JVM warms up with five 256 KiB replays. Rates include membership
 bookkeeping and cold-cache fills within each timed pass. They exclude file
 parsing, the server and sockets. Short runs are sensitive to GC and scheduling.
+
+At 256 KiB, S3-FIFO won on hit rate. Learned eviction gained about half
+a percentage point over LRU while processing 44% fewer reads per second.
+At 32 KiB learned had the highest median but its range overlapped LRU.
+
+| Policy | Million reads/s at 256 KiB, median (min–max) |
+|---|---:|
+| Sampled LRU | 8.93 (5.95–9.25) |
+| S3-FIFO | 7.54 (7.41–7.76) |
+| Learned | 5.01 (4.97–5.04) |
