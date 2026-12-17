@@ -113,14 +113,18 @@ final class Shard implements Runnable {
         }
     }
 
-    private final SampledLru memory;
+    private final Eviction memory;
 
     Shard(int id) throws IOException {
         this(id, 0);
     }
 
     Shard(int id, long limit) throws IOException {
-        memory = limit == 0 ? null : new SampledLru(limit);
+        this(id, limit, false);
+    }
+
+    Shard(int id, long limit, boolean fifo) throws IOException {
+        memory = limit == 0 ? null : fifo ? new S3Fifo(limit) : new SampledLru(limit);
         this.id = id;
         selector = Selector.open();
     }
