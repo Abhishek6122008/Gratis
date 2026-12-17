@@ -66,3 +66,21 @@ squared error in reads (range) was **197.83 (195.18–200.71)** for recency
 and **205.70 (198.95–206.76)** for five features. Recency won on every seed.
 These are different samples of one trace. Resident-only training under
 memory pressure can produce a different distribution.
+
+## Online eviction
+
+With a positive memory limit, `--eviction learned` samples a resident every
+eight positive-weight accesses per shard. It learns only the recency curve
+selected above. At eviction it scores 16 random candidates with replacement
+(or all keys for a pool of at most 16), choosing the largest predicted
+distance. Until the first refresh, and on ties, the oldest sampled key goes.
+The LRU baseline draws five, so a difference cannot be attributed solely to
+learning. Negative lookups do not advance this clock.
+
+```bash
+for policy in lru s3fifo learned; do bench/trace.sh "$policy"; done
+```
+
+Each JVM warms up with five 256 KiB replays. Rates include membership
+bookkeeping and cold-cache fills within each timed pass. They exclude file
+parsing, the server and sockets. Short runs are sensitive to GC and scheduling.

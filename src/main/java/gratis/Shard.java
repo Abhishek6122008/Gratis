@@ -120,11 +120,11 @@ final class Shard implements Runnable {
     }
 
     Shard(int id, long limit) throws IOException {
-        this(id, limit, false);
+        this(id, limit, Eviction.Policy.LRU);
     }
 
-    Shard(int id, long limit, boolean fifo) throws IOException {
-        memory = limit == 0 ? null : fifo ? new S3Fifo(limit) : new SampledLru(limit);
+    Shard(int id, long limit, Eviction.Policy policy) throws IOException {
+        memory = limit == 0 ? null : policy.create(limit);
         this.id = id;
         selector = Selector.open();
     }

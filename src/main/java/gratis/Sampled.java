@@ -5,8 +5,9 @@ import java.util.HashMap;
 import java.util.concurrent.ThreadLocalRandom;
 
 /** One dense sample pool per shard. Swap the tail into a removed slot to avoid scanning sparse hash tables. */
-final class SampledLru extends Eviction {
-    private static final int SAMPLES = 5;
+final class Sampled extends Eviction {
+    private final ReuseModel model;
+    private final int samples;
     private static final class Slot {
         final Key key;
         int index;
@@ -23,8 +24,10 @@ final class SampledLru extends Eviction {
     private final ArrayList<Slot> pool = new ArrayList<>();
     private long clock;
 
-    SampledLru(long limit) {
+    Sampled(long limit, boolean learned) {
         super(limit);
+        model = learned ? new ReuseModel() : null;
+        samples = learned ? 16 : 5;
     }
 
     void record(Key key, long bytes) {
@@ -41,6 +44,13 @@ final class SampledLru extends Eviction {
         used += bytes - slot.bytes;
         slot.bytes = bytes;
         slot.last = ++clock;
+        if (model != null) {
+            model.observe(key, clock);
+            if (clock % 8 == 0) {
+                Slot candidate = pool.get(ThreadLocalRandom.current().nextInt(pool.size()));
+                model.sample(candidate.key, clock, ReuseModel.History.bucket(clock - candidate.last));
+            }
+        }
     }
 
     void remove(Key key) {
@@ -55,13 +65,18 @@ final class SampledLru extends Eviction {
     }
 
     Key victim() {
-        Slot oldest = null;
+        Slot victim = null;
+        double longest = -1;
         int n = pool.size();
-        for (int i = 0; i < Math.min(n, SAMPLES); i++) {
-            Slot sample = pool.get(n <= SAMPLES ? i : ThreadLocalRandom.current().nextInt(n));
-            if (oldest == null || sample.last < oldest.last) oldest = sample;
+        for (int i = 0; i < Math.min(n, samples); i++) {
+            Slot sample = pool.get(n <= samples ? i : ThreadLocalRandom.current().nextInt(n));
+            double distance = model == null ? 0 : model.predict(ReuseModel.History.bucket(clock - sample.last), 1);
+            if (distance > longest || (distance == longest && sample.last < victim.last)) {
+                longest = distance;
+                victim = sample;
+            }
         }
         evicted++;
-        return oldest.key;
+        return victim.key;
     }
 }
