@@ -4,9 +4,9 @@ A Redis-compatible server written from scratch in Java 25, with no dependencies:
 
 ![Throughput against Redis 8](docs/img/throughput.svg)
 
-Pipelined, Gratis v2 keeps up with Redis 8 (SET 1.46M against 1.19M ops/s, GET 1.19M against 1.09M); one command at a time it reaches about 80% of Redis (103 to 106k against 131 to 139k). The v1 server it began as managed 18 to 23k ops/s pipelined, five times slower than without pipelining.
+At pipeline depth 16, Gratis handled 1.17M SETs and 1.32M GETs per second in separate tests. Redis 8 reached 990k and 915k. At depth 1 Redis led both medians, with overlapping GET ranges.
 
-How that was measured, so you can weigh it: `bench/quick.sh` (redis-benchmark from the Redis image, 50 connections, 100-byte values, 100,000 random keys, 3 runs each), with the server on two CPUs and the client on two others, in a 4-vCPU cloud container. Gratis ran with its default single shard (one event-loop thread, like Redis); its JVM's garbage collector and compiler can use the second CPU, which Redis doesn't need. For the careful comparison (memtier, 1 to 256 connections, Valkey too) see [bench/README.md](bench/README.md).
+These are five-run medians on an i5-10300H, with the server on CPUs 2–3 and redis-benchmark on 0–1. Each run used 50 connections, 300,000 requests per command, 100-byte values and 100,000 possible keys. The server stayed up between runs. The random GET workload can include misses. For mixed traffic with a preloaded keyspace and tail latencies see [the memtier comparison](bench/day30.md).
 
 What MeshLedger measured with it:
 - **Exactly once across 3 replicas** with the claims on Gratis: 500 payments × 3 copies, 500 ledger rows, books balanced.
@@ -72,10 +72,29 @@ The tests start a real server on a free port for each test and talk to it over a
 ## Reproduce the chart
 
 ```sh
-bash bench/build-image.sh 39f0113            # prints gratis:39f0113 (v1, measured)
-bash bench/build-image.sh HEAD               # prints gratis:<sha>
-bash bench/quick.sh gratis:39f0113 gratis:<sha> redis > quick.csv
-python3 bench/quick_chart.py quick.csv docs/img/throughput.svg "v1 (39f0113)=gratis:39f0113" "Gratis v2 (<sha>)=gratis:<sha>" "Redis 8=redis"
+old=$(bench/build-image.sh 39f0113)
+current=$(bench/build-image.sh 931ee98)
+RUNS=5 bench/quick.sh "$old" "$current" redis > quick.csv
+python3 bench/quick_chart.py --runs 5 quick.csv docs/img/throughput.svg "v1 ($old)=$old" "v2 ($current)=$current" "Redis 8=redis"
+```
+
+Measured December 18, 2026. The demo prints the same statistics from its own CSV.
+
+```text
+Pipeline 1   |  median ops/s (min–max)
+gratis:39f0113   SET    125,000 (119,522–125,892)
+gratis:39f0113   GET    120,096 (118,906–124,585)
+gratis:931ee98   SET    124,121 (123,660–126,103)
+gratis:931ee98   GET    122,750 (122,549–124,481)
+redis            SET    127,877 (126,263–131,062)
+redis            GET    124,172 (119,760–128,041)
+Pipeline 16   |  median ops/s (min–max)
+gratis:39f0113   SET     19,362 (19,354–19,377)
+gratis:39f0113   GET     19,752 (19,746–19,890)
+gratis:931ee98   SET  1,167,315 (1,132,076–1,200,000)
+gratis:931ee98   GET  1,315,790 (1,276,596–1,382,488)
+redis            SET    990,099 (974,026–1,023,891)
+redis            GET    914,634 (909,091–931,677)
 ```
 
 ## Bounded cache

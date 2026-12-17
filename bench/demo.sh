@@ -9,7 +9,7 @@ case ${1:-} in
     old=$(bench/build-image.sh 39f0113)
     current=$(bench/build-image.sh HEAD)
     RUNS=5 bench/quick.sh "$old" "$current" redis >"$out/quick.csv.tmp"
-    python3 bench/quick_chart.py "$out/quick.csv.tmp" "$out/throughput.svg" \
+    python3 bench/quick_chart.py --runs 5 "$out/quick.csv.tmp" "$out/throughput.svg" \
       "v1 ($old)=$old" "v2 ($current)=$current" "Redis 8=redis"
     mv "$out/quick.csv.tmp" "$out/quick.csv"
     ;;
