@@ -104,11 +104,29 @@ These are separate SET and GET runs. The client and workload differ from memtier
 batched replies, measuring 1.35M GET/s and 1.17M SET/s at pipeline depth 16
 in separate five-run local tests with 50 clients.
 
-For the parser alone, `JAVA_HOME=~/.jdks/zulu-25 bench/jmh.sh ParseBenchmark -prof gc -rf json -rff bench/results/parse.json`
-measured 16 commands per operation. Over three forks of five measurements each,
-the median was 533 ns (491–618) versus 2,619 ns (2,519–2,794) in the v1 parser,
-with median normalized allocation 0.004 versus 8,808 B/op. This excludes sockets
-and command execution.
+### Parser check on December 18
+
+The parser from 931ee98 processed a batch of 16 commands in 506 ns
+(491–517), versus 2,663 ns (2,538–2,783) for the bundled v1 parser.
+Normalized allocation was 0.0035 (0.0034–0.0036) versus 8,808.02
+(8,808.02–8,808.02) bytes per batch. These are medians and ranges of
+five fork medians on Zulu 25.0.4.1+1. Each fork has five one-second
+warm-ups and five one-second measurements. Sockets and command execution
+are excluded. Tiny nonzero allocation estimates include profiler overhead.
+
+```bash
+mkdir -p bench/results
+JAVA_HOME=~/.jdks/zulu-25 bench/jmh.sh ParseBenchmark -prof gc -f 5 -rf json -rff bench/results/jmh.json
+python3 - <<'PYTHON'
+import json, statistics
+with open("bench/results/jmh.json") as f:
+    for case in json.load(f):
+        print(case["benchmark"])
+        for metric in [case["primaryMetric"], case["secondaryMetrics"]["gc.alloc.rate.norm"]]:
+            forks = list(map(statistics.median, metric["rawData"]))
+            print(metric["scoreUnit"], statistics.median(forks), min(forks), max(forks))
+PYTHON
+```
 
 See [cache-aside replay](eviction.md) for hit rates by memory budget.
 
