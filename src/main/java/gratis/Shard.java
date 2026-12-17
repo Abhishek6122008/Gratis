@@ -75,7 +75,7 @@ final class Shard implements Runnable {
     final Map<String, List<String>> lists = new HashMap<>();
     final Map<String, Deque<Waiter>> blocked = new HashMap<>();
     final Map<String, List<Entry>> streams = new HashMap<>();
-    final Map<String, Window> windows = new HashMap<>();
+    final Map<String, Counter> windows = new HashMap<>();
     final Map<String, Bloom> blooms = new HashMap<>();
     // Sets keep their members in the order they were added, so SMEMBERS is the same on every run.
     final Map<String, java.util.LinkedHashSet<String>> sets = new HashMap<>();
@@ -603,7 +603,7 @@ final class Shard implements Runnable {
         if (lists.containsKey(name)) bytes += base + textBytes(lists.get(name));
         if (sets.containsKey(name)) bytes += base + textBytes(sets.get(name));
         if (blooms.containsKey(name)) bytes += base + blooms.get(name).sizeInBytes();
-        if (windows.containsKey(name)) bytes += base + 32L * windows.get(name).buckets();
+        if (windows.containsKey(name)) bytes += base + windows.get(name).weight();
         if (streams.containsKey(name)) {
             bytes += base;
             for (Entry e : streams.get(name)) bytes += 16 + textBytes(e.fields());
@@ -1072,6 +1072,26 @@ final class Shard implements Runnable {
         return handleOther(args.strings(), c);
     }
 
+    private String incrementRing(List<String> command, String key, long window) {
+        int buckets = Integer.parseInt(command.get(3));
+        long at = System.currentTimeMillis(), by = 1;
+        for (int i = 4; i < command.size(); i += 2) {
+            if (i + 1 >= command.size()) return SYNTAX_ERROR;
+            if ("AT".equalsIgnoreCase(command.get(i))) at = Long.parseLong(command.get(i + 1));
+            else if ("BY".equalsIgnoreCase(command.get(i))) by = Long.parseLong(command.get(i + 1));
+            else return SYNTAX_ERROR;
+        }
+        if (at < 0 || by <= 0) return "-ERR invalid event time or increment\r\n";
+        Counter counter = windows.get(key);
+        if (counter == null && !type(key).equals("none")) return WRONG_TYPE;
+        if (counter != null && !(counter instanceof Ring)) return WRONG_TYPE;
+        Ring ring = counter == null ? new Ring(window, buckets) : (Ring) counter;
+        if (!ring.matches(window, buckets)) return "-ERR window configuration differs\r\n";
+        long total = ring.add(at, by);
+        if (counter == null) windows.put(key, ring);
+        return ":" + total + "\r\n";
+    }
+
     String handleOther(List<String> command, Connection c) {
         String name = command.get(0).toUpperCase();
         if (command.size() > 1) purgeIfExpired(command.get(1));
@@ -1081,6 +1101,8 @@ final class Shard implements Runnable {
             case "WINCR" -> {
                 String key = command.get(1);
                 long at = Long.parseLong(command.get(2));
+                if (command.size() >= 4 && !command.get(3).isEmpty()
+                        && Character.isDigit(command.get(3).charAt(0))) yield incrementRing(command, key, at);
                 long by = 1;
                 Long retain = null;
                 for (int i = 3; i < command.size(); i += 2) {
@@ -1094,19 +1116,29 @@ final class Shard implements Runnable {
                 if (by <= 0) yield "-ERR BY must be positive\r\n";
                 if (retain != null && retain <= 0) yield "-ERR RETAIN must be positive\r\n";
                 if (!type(key).equals("none") && !windows.containsKey(key)) yield WRONG_TYPE;
-                Window w = windows.computeIfAbsent(key, k -> new Window());
+                if (windows.get(key) instanceof Ring) yield WRONG_TYPE;
+                Window w = (Window) windows.computeIfAbsent(key, k -> new Window());
                 if (retain != null) w.retain = retain;
                 if (!w.add(at, by)) yield "-ERR event is older than the window keeps\r\n";
                 yield ":" + w.total + "\r\n";
             }
             // WCOUNT key from-ms to-ms: how many events happened in [from, to], by when they happened.
             case "WCOUNT" -> {
+                String key = command.get(1);
+                Counter counter = windows.get(key);
+                if (counter == null && !type(key).equals("none")) yield WRONG_TYPE;
+                if (command.size() == 2 || "AT".equalsIgnoreCase(command.get(2))) {
+                    if (command.size() != 2 && command.size() != 4) yield SYNTAX_ERROR;
+                    long at = command.size() == 2 ? System.currentTimeMillis() : Long.parseLong(command.get(3));
+                    if (at < 0) yield "-ERR event time must not be negative\r\n";
+                    if (counter instanceof Window) yield WRONG_TYPE;
+                    yield ":" + (counter == null ? 0 : ((Ring) counter).count(at)) + "\r\n";
+                }
                 long from = Long.parseLong(command.get(2));
                 long to = Long.parseLong(command.get(3));
                 if (command.size() > 4) yield SYNTAX_ERROR;
-                Window w = windows.get(command.get(1));
-                if (w == null && !type(command.get(1)).equals("none")) yield WRONG_TYPE;
-                yield ":" + (w == null ? 0 : w.count(from, to)) + "\r\n";
+                if (counter instanceof Ring) yield WRONG_TYPE;
+                yield ":" + (counter == null ? 0 : ((Window) counter).count(from, to)) + "\r\n";
             }
             case "INFO" -> bulk(info(command.size() > 1 ? command.get(1).toLowerCase() : "all"));
             // Counts keys still held, as Redis does: a string whose time is up counts until it is removed.
