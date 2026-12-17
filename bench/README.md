@@ -109,3 +109,5 @@ measured 16 commands per operation. Over three forks of five measurements each,
 the median was 533 ns (491–618) versus 2,619 ns (2,519–2,794) in the v1 parser,
 with median normalized allocation 0.004 versus 8,808 B/op. This excludes sockets
 and command execution.
+
+See [cache-aside replay](eviction.md) for hit rates by memory budget.
