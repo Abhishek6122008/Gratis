@@ -1,9 +1,9 @@
-# Mixed GET and SET, 2026-12-16
+# Mixed GET and SET, 2026-12-19
 
 At 64 connections and pipeline depth 16, the default single shard reached
-1,237,140 ops/s against Redis 8 at 812,818. Four shards increased throughput
-to 1,311,252 but p99 rose from 1.567 to 2.143 ms. At depth 1 in the same
-64-client test, Redis had lower p99 than the default (0.775 vs 0.863 ms).
+1,013,811 ops/s against Redis 8 at 729,549. Four shards increased throughput
+to 1,153,630 but p99 rose from 2.039 to 2.527 ms. At depth 1 in the same
+64-client test, Redis had lower p99 than the default (1.023 vs 1.047 ms).
 At four connections and depth 16, Redis beat both four-shard configurations.
 These tradeoffs support keeping one shard as the default.
 
@@ -12,47 +12,46 @@ These tradeoffs support keeping one shard as the default.
 From a full checkout with Docker, JDK 25, Python 3 and matplotlib (3.11.2 here)
 
 ```bash
-OUT=bench/results/day30 bench/run.sh gratis@39f0113 gratis@accc5ed \
-  gratis@accc5ed,shards=4 gratis@accc5ed,shards=4,zgc redis valkey
+OUT=bench/results/day30 bench/run.sh gratis@39f0113 gratis@14569df \
+  gratis@14569df,shards=4 gratis@14569df,shards=4,zgc redis valkey
 python3 bench/report.py bench/results/day30
 bench/profile.sh 39f0113 16 64
-bench/profile.sh accc5ed 16 64
+bench/profile.sh 14569df 16 64
 ```
 
-The runner extracted Java sources from those commits during development of
-the benchmark scripts. The v1 baseline includes [two crash fixes](README.md#why-there-are-no-numbers-for-v1-baseline-itself).
-Gratis accc5ed used unlimited memory, so this does not measure eviction.
+The runner at 0e54bec used git archive to extract each Java source tree. The v1 baseline includes [two crash fixes](README.md#why-there-are-no-numbers-for-v1-baseline-itself).
+Gratis 14569df used unlimited memory, so this does not measure eviction.
 Intel i5-10300H, powersave, Docker 29.1.3, memtier 2.6.1. Servers on CPUs
 2,3,6,7 with a 4 GiB limit each, client on 0,1,4,5. One target under load
 at a time. Image digests in run.sh and Dockerfile. For each target, fill
 100,000 keys with 100-byte values and warm up for 10 seconds. Interleave
 20-second samples, uniform random keys, SET:GET 1:10. The separate 30-second
 JFR recordings put socket writes first by sampled self time in both builds
-(56.2% of v1 samples and 54.0% on accc5ed). Profiled runs are excluded below.
+(54.6% of v1 samples and 53.7% on 14569df). Profiled runs are excluded below.
 
-Each cell: median of the runs, with min–max in brackets. Latency is memtier's, in ms, median over runs.
+Each throughput cell shows the median and range. Latencies are medians of the five per-run percentiles in milliseconds.
 
 ## Pipeline 1
 
 ### ops/s
 
-| connections | gratis-39f0113 | gratis-accc5ed | gratis-accc5ed-shards-4 | gratis-accc5ed-shards-4-zgc | redis | valkey |
+| connections | gratis-39f0113 | gratis-14569df | gratis-14569df-shards-4 | gratis-14569df-shards-4-zgc | redis | valkey |
 |---|---|---|---|---|---|---|
-| 1 | 43,678 (43,173–43,948) | 43,971 (43,597–44,555) | 33,025 (32,570–33,193) | 32,694 (32,549–32,835) | 38,051 (37,662–38,120) | 38,020 (37,788–38,085) |
-| 4 | 113,149 (110,507–113,649) | 109,324 (107,820–109,892) | 74,340 (74,000–75,094) | 73,556 (73,532–73,906) | 98,397 (96,423–105,733) | 96,752 (96,232–99,076) |
-| 16 | 136,104 (134,641–138,306) | 150,369 (149,601–151,144) | 168,316 (167,466–168,868) | 168,214 (167,601–169,223) | 134,512 (134,334–134,867) | 134,579 (132,766–135,250) |
-| 64 | 135,012 (127,267–136,009) | 154,593 (144,992–170,929) | 201,492 (166,453–202,408) | 201,415 (163,686–205,282) | 144,535 (138,158–145,049) | 146,324 (138,004–147,588) |
-| 256 | 125,498 (123,507–138,480) | 157,046 (150,069–161,764) | 206,665 (204,582–229,535) | 204,813 (200,944–205,010) | 137,713 (137,255–149,277) | 140,886 (138,100–141,959) |
+| 1 | 34,635 (27,742–34,879) | 35,622 (28,840–35,794) | 25,741 (21,576–26,188) | 25,776 (20,035–26,560) | 30,260 (24,705–30,404) | 30,393 (22,868–30,756) |
+| 4 | 75,885 (64,043–84,301) | 74,300 (61,609–80,273) | 48,369 (39,807–54,478) | 51,580 (45,034–54,237) | 56,297 (50,240–81,520) | 69,544 (43,420–75,443) |
+| 16 | 107,172 (84,848–119,018) | 104,211 (80,930–131,217) | 106,401 (66,470–144,536) | 131,897 (90,569–143,682) | 109,330 (79,247–113,665) | 113,712 (87,842–117,574) |
+| 64 | 116,322 (113,580–116,735) | 132,902 (131,881–135,656) | 175,984 (174,011–178,003) | 174,619 (169,350–176,049) | 119,897 (118,923–122,961) | 123,715 (119,527–126,422) |
+| 256 | 102,085 (100,295–103,878) | 113,643 (112,225–120,494) | 177,605 (174,298–189,088) | 176,205 (174,818–187,428) | 110,827 (107,098–115,957) | 112,736 (108,888–120,759) |
 
 ### Latency p50 / p99 / p99.9 (ms)
 
-| connections | gratis-39f0113 | gratis-accc5ed | gratis-accc5ed-shards-4 | gratis-accc5ed-shards-4-zgc | redis | valkey |
+| connections | gratis-39f0113 | gratis-14569df | gratis-14569df-shards-4 | gratis-14569df-shards-4-zgc | redis | valkey |
 |---|---|---|---|---|---|---|
-| 1 | 0.023 / 0.039 / 0.183 | 0.023 / 0.039 / 0.215 | 0.031 / 0.047 / 0.239 | 0.031 / 0.047 / 0.239 | 0.031 / 0.047 / 0.231 | 0.031 / 0.047 / 0.223 |
-| 4 | 0.031 / 0.063 / 0.239 | 0.039 / 0.055 / 0.239 | 0.055 / 0.127 / 0.343 | 0.055 / 0.135 / 0.343 | 0.039 / 0.071 / 0.247 | 0.039 / 0.071 / 0.263 |
-| 16 | 0.095 / 0.303 / 0.407 | 0.119 / 0.263 / 0.383 | 0.087 / 0.343 / 1.511 | 0.087 / 0.343 / 1.567 | 0.111 / 0.279 / 0.367 | 0.111 / 0.287 / 0.375 |
-| 64 | 0.431 / 0.975 / 1.255 | 0.335 / 0.863 / 1.119 | 0.271 / 1.095 / 3.359 | 0.271 / 1.039 / 3.279 | 0.407 / 0.775 / 1.071 | 0.399 / 0.791 / 1.143 |
-| 256 | 1.983 / 3.215 / 4.543 | 1.487 / 3.311 / 4.255 | 1.151 / 3.231 / 5.279 | 1.151 / 3.407 / 5.663 | 1.727 / 3.535 / 4.415 | 1.711 / 3.471 / 4.351 |
+| 1 | 0.031 / 0.063 / 0.343 | 0.023 / 0.063 / 0.287 | 0.039 / 0.103 / 0.871 | 0.039 / 0.095 / 0.775 | 0.031 / 0.071 / 0.319 | 0.031 / 0.071 / 0.327 |
+| 4 | 0.047 / 0.191 / 0.983 | 0.047 / 0.207 / 1.039 | 0.063 / 0.551 / 1.735 | 0.063 / 0.431 / 1.703 | 0.055 / 0.383 / 1.423 | 0.047 / 0.199 / 1.095 |
+| 16 | 0.119 / 0.503 / 0.959 | 0.143 / 0.567 / 1.999 | 0.103 / 0.999 / 2.335 | 0.095 / 0.655 / 1.879 | 0.135 / 0.423 / 0.735 | 0.127 / 0.399 / 0.999 |
+| 64 | 0.487 / 1.183 / 1.719 | 0.391 / 1.047 / 1.439 | 0.295 / 1.439 / 3.375 | 0.303 / 1.479 / 3.439 | 0.487 / 1.023 / 1.503 | 0.471 / 1.015 / 1.591 |
+| 256 | 2.383 / 4.383 / 5.823 | 1.999 / 4.671 / 5.727 | 1.279 / 3.887 / 5.695 | 1.279 / 3.823 / 5.535 | 2.159 / 4.351 / 5.407 | 2.111 / 4.319 / 5.343 |
 
 Runs per cell: [5]. Highest GET misses/s in any run: 0.
 
@@ -61,22 +60,43 @@ Runs per cell: [5]. Highest GET misses/s in any run: 0.
 
 ### ops/s
 
-| connections | gratis-39f0113 | gratis-accc5ed | gratis-accc5ed-shards-4 | gratis-accc5ed-shards-4-zgc | redis | valkey |
+| connections | gratis-39f0113 | gratis-14569df | gratis-14569df-shards-4 | gratis-14569df-shards-4-zgc | redis | valkey |
 |---|---|---|---|---|---|---|
-| 1 | 420,569 (420,331–429,920) | 436,488 (434,693–439,559) | 137,869 (135,330–139,031) | 137,258 (136,924–137,477) | 342,399 (339,240–342,824) | 344,788 (343,678–345,253) |
-| 4 | 486,228 (483,324–488,826) | 1,121,594 (993,982–1,127,621) | 365,850 (364,108–367,061) | 361,845 (360,422–362,301) | 689,228 (688,684–694,218) | 705,266 (700,383–707,961) |
-| 16 | 499,170 (494,182–503,732) | 1,241,112 (1,201,484–1,252,492) | 889,193 (877,405–895,922) | 873,200 (867,900–878,915) | 776,831 (772,374–780,687) | 800,661 (786,288–802,062) |
-| 64 | 498,638 (492,771–500,193) | 1,237,140 (1,201,650–1,286,574) | 1,311,252 (1,293,476–1,506,247) | 1,304,233 (1,294,782–1,318,870) | 812,818 (809,099–817,103) | 825,707 (817,866–828,205) |
-| 256 | 512,021 (467,317–520,134) | 1,128,174 (1,033,895–1,135,936) | 1,526,657 (1,381,397–1,560,138) | 1,381,774 (1,369,138–1,524,815) | 764,592 (761,337–799,496) | 784,630 (776,850–840,135) |
+| 1 | 369,200 (357,351–372,941) | 375,455 (371,150–376,622) | 120,027 (116,576–120,999) | 123,560 (120,954–125,208) | 298,260 (296,465–299,751) | 300,063 (299,330–305,636) |
+| 4 | 431,792 (429,366–440,546) | 881,108 (860,782–899,470) | 314,750 (308,812–325,444) | 318,097 (315,490–330,114) | 620,814 (620,116–628,848) | 630,482 (624,385–635,918) |
+| 16 | 451,714 (443,580–455,397) | 981,611 (973,616–1,007,625) | 754,760 (745,007–775,255) | 759,534 (751,145–790,048) | 707,006 (686,648–713,746) | 719,449 (704,881–727,018) |
+| 64 | 447,109 (410,043–448,176) | 1,013,811 (914,262–1,021,159) | 1,153,630 (946,781–1,160,117) | 1,148,594 (971,009–1,169,956) | 729,549 (601,650–740,525) | 743,880 (630,590–749,855) |
+| 256 | 353,798 (269,815–430,780) | 758,356 (551,586–832,299) | 942,433 (488,433–1,153,826) | 908,836 (716,712–1,108,635) | 493,330 (376,021–661,101) | 533,002 (340,527–769,496) |
 
 ### Latency p50 / p99 / p99.9 (ms)
 
-| connections | gratis-39f0113 | gratis-accc5ed | gratis-accc5ed-shards-4 | gratis-accc5ed-shards-4-zgc | redis | valkey |
+| connections | gratis-39f0113 | gratis-14569df | gratis-14569df-shards-4 | gratis-14569df-shards-4-zgc | redis | valkey |
 |---|---|---|---|---|---|---|
-| 1 | 0.039 / 0.063 / 0.231 | 0.031 / 0.071 / 0.239 | 0.111 / 0.287 / 0.359 | 0.111 / 0.287 / 0.359 | 0.047 / 0.071 / 0.255 | 0.047 / 0.071 / 0.247 |
-| 4 | 0.127 / 0.263 / 0.399 | 0.055 / 0.095 / 0.279 | 0.167 / 0.383 / 0.703 | 0.167 / 0.391 / 0.703 | 0.087 / 0.231 / 0.287 | 0.087 / 0.231 / 0.287 |
-| 16 | 0.479 / 0.943 / 1.335 | 0.231 / 0.455 / 0.583 | 0.263 / 0.671 / 1.319 | 0.263 / 0.679 / 1.351 | 0.319 / 0.599 / 0.767 | 0.311 / 0.583 / 0.751 |
-| 64 | 1.975 / 3.183 / 9.727 | 0.711 / 1.567 / 2.335 | 0.695 / 2.143 / 4.319 | 0.695 / 2.271 / 4.447 | 1.223 / 2.111 / 2.863 | 1.199 / 2.079 / 3.039 |
-| 256 | 7.871 / 12.095 / 17.023 | 3.055 / 6.975 / 8.767 | 2.543 / 6.079 / 8.639 | 2.799 / 6.495 / 9.215 | 4.863 / 9.087 / 10.559 | 4.735 / 8.959 / 10.623 |
+| 1 | 0.039 / 0.095 / 0.383 | 0.039 / 0.079 / 0.335 | 0.127 / 0.279 / 0.631 | 0.119 / 0.279 / 0.639 | 0.047 / 0.103 / 0.399 | 0.047 / 0.103 / 0.367 |
+| 4 | 0.135 / 0.343 / 0.671 | 0.063 / 0.159 / 0.551 | 0.183 / 0.551 / 0.887 | 0.175 / 0.551 / 0.895 | 0.095 / 0.231 / 0.575 | 0.095 / 0.231 / 0.591 |
+| 16 | 0.527 / 1.071 / 1.495 | 0.271 / 0.631 / 0.895 | 0.295 / 0.895 / 1.439 | 0.287 / 0.895 / 1.415 | 0.343 / 0.735 / 0.967 | 0.343 / 0.703 / 0.951 |
+| 64 | 2.207 / 4.159 / 10.559 | 0.919 / 2.039 / 2.719 | 0.767 / 2.527 / 4.191 | 0.759 / 2.687 / 4.191 | 1.351 / 2.447 / 3.103 | 1.327 / 2.367 / 3.103 |
+| 256 | 11.135 / 20.735 / 34.815 | 4.831 / 13.183 / 17.407 | 3.663 / 11.775 / 17.535 | 3.855 / 11.967 / 17.407 | 7.391 / 19.199 / 23.679 | 7.199 / 17.023 / 20.863 |
 
 Runs per cell: [5]. Highest GET misses/s in any run: 0.
+
+## Recording and résumé
+
+Run `bench/demo.sh prepare` on 0e54bec, then follow the
+[90-second walkthrough](README.md). This separate redis-benchmark run
+uses 50 connections. At depth 1, Redis led GET by just 59 ops/s and the
+ranges overlapped. At depth 16 the Gratis GET median was 911,854
+(854,701–940,439) versus 678,733 (659,341–705,882) for Redis.
+
+- Built a Java RESP server that sustained 1.01 million mixed operations/s
+  at 64 connections and pipeline depth 16 in a five-run memtier comparison
+  with Redis 8 at 730,000 operations/s.
+- Compared three eviction policies on 98,979 trace reads. At 256 KiB,
+  S3-FIFO achieved 75.96% hits versus 72.39% for learned eviction.
+
+## Parser cross-check
+
+Using the [five-fork JMH command and aggregation](README.md) at 0e54bec,
+the median time for 16 commands was 626 ns (619–824) versus 3,263 ns
+(3,070–3,610) for v1. Normalized allocation was 0.0044 B (0.0043–0.0058)
+versus 8,808.023 B (8,808.022–8,808.025). This isolates parsing from I/O.

@@ -3,7 +3,7 @@
 Run from a clean checkout with Docker, CPUs 0–3 and Python 3.
 
 ```bash
-image=$(bench/build-image.sh c425a2c)
+image=$(bench/build-image.sh 14569df)
 taskset -c 0,1 python3 bench/windows.py "$image"
 ```
 
@@ -31,14 +31,14 @@ Bytes/key is the change in INFO memory's used_memory_dataset divided by
 reports allocator-based dataset memory. These are different accounting
 systems. They cannot establish a heap or RSS saving.
 
-## December 17, 2026
+## December 19, 2026
 
 Median (min–max). Where only one number appears all five runs agreed.
 
 | Server | Pairs/s | Dataset B/key | Mean absolute error | Worst error |
 |---|---:|---:|---:|---:|
-| Gratis c425a2c | 213,202 (208,440–224,367) | 1,668 | 0.2433 | 2 |
-| Redis 8 | 209,088 (203,542–212,509) | 14,211 (14,193–14,404) | 0 | 0 |
+| Gratis 14569df | 148,007 (134,653–155,162) | 1,668 | 0.2433 | 2 |
+| Redis 8 | 148,411 (144,591–149,855) | 14,274 (14,096–14,348) | 0 | 0 |
 
 The throughput ranges overlap. Choose the exact counter when even a
 one-event discrepancy would change a decision.
