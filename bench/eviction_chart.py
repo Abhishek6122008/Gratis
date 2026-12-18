@@ -1,5 +1,5 @@
 """Render the three bench/trace.sh CSVs on one shared budget axis."""
-import csv
+from eviction_report import read
 from pathlib import Path
 
 root = Path(__file__).resolve().parent
@@ -18,10 +18,7 @@ for pct in range(20, 101, 20):
 for i, budget in enumerate(budgets):
     svg.append(f'<text x="{95 + 110*i}" y="391" text-anchor="middle">{budget}</text>')
 for j, (file, label, color) in enumerate(policies):
-    with (root / "results" / (file + ".csv")).open() as stream:
-        rows = list(csv.DictReader(stream))
-    if [int(r["KiB"]) for r in rows] != budgets or any(int(r["reads"]) != 98979 for r in rows):
-        raise ValueError("unexpected sample or budgets")
+    rows = read(root / "results" / (file + ".csv"))
     points = [(95 + 110*i, 440 - 350 * int(r["medianHits"]) / 98979) for i, r in enumerate(rows)]
     coords = " ".join(f"{x},{y:.2f}" for x, y in points)
     svg.append(f'<text x="{95 + j*210}" y="62" fill="{color}" font-weight="bold">{label}</text>')
