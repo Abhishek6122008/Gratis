@@ -23,3 +23,7 @@ Keep both services in one free workspace with no payment method or paid upgrades
 Use the CI Java version and run `./mvnw -B verify`, then `bash smoke.sh` with Docker, Node 20+, Python 3, curl and OpenSSL. Smoke tests build the Worker assets in a temporary directory, exercise the UI states and start the app in a temporary container capped at 512 MiB. The test also verifies the RESP listener is bound to loopback. To build assets locally run `API_ORIGIN=https://NAME.onrender.com node pages.mjs` with the actual service name.
 
 See [Render Free](https://render.com/docs/free), [Workers static assets](https://developers.cloudflare.com/workers/static-assets/) and [Neon plans](https://neon.com/pricing).
+
+## Tour verification
+
+With playwright-core installed and CHROME pointing to Chromium, run `node tour-errors.mjs` from the project root. It intercepts requests locally to verify failure states. For live checks, open a fresh browser context at mobile and desktop widths. Exercise Restart, Skip and Back, then finish every action. Verify Next stays disabled until the service confirms success and Back never repeats writes.

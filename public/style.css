@@ -95,3 +95,10 @@ input{border:none;padding:8px 2px}
 form{gap:5px;padding:8px}
 form button{padding:10px}
 }
+#loop-model { margin:12px 0 }
+#loop-model .serving { color:var(--accent); outline:1px solid currentColor }
+#loop-model .served { color:var(--green) }
+@media(max-width:900px){#architecture #loop-model .flow{flex-direction:row;align-items:stretch}}
+#architecture #claims .flow{flex-direction:row;align-items:stretch}
+#claims .flow span:first-child{color:var(--green)}
+#architecture :is(#loop-model,#claims) .flow span::before{content:none}

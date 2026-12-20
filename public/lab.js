@@ -28,7 +28,7 @@ function logEvent(command, answer) {
     log.scrollTop = log.scrollHeight;
 }
 
-async function send(command) {
+async function send(command, signal) {
     if (busy) return;
     busy = true;
     const started = performance.now();
@@ -42,7 +42,7 @@ async function send(command) {
     try {
         const response = await fetch(api + '/play', {
             method: 'POST', body: token + ' ' + command, credentials: 'omit',
-            signal: AbortSignal.timeout(120000), redirect: 'error'
+            signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(120000)]) : AbortSignal.timeout(120000), redirect: 'error'
         });
         if (!response.ok) {
             statusLine.textContent = ({
@@ -64,7 +64,7 @@ async function send(command) {
         busy = false;
     }
     if (result) {
-        try { render(result, command); }
+        try { render(result, command); return result; }
         catch { statusLine.textContent = "Unexpected reply. Check service version before repeating."; }
     }
 }

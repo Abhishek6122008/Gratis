@@ -1,9 +1,13 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Gratis · Engineering playground</title><link rel="stylesheet" href="style.css">
+<title>Gratis · Engineering playground</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="tour.css">
 <body class="Gratis"><main>
 <nav><strong><svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7 12 2 22 7 12 12Z M2 12 12 17 22 12 M2 17 12 22 22 17"/></svg> Gratis</strong><a href="#lab">Playground</a><a href="#architecture">Architecture</a><a href="#results">Benchmarks</a><a href="https://github.com/Abhishek6122008/Gratis">GitHub ↗</a></nav>
-<header><small>JAVA 25 / KEY-VALUE STORE</small><h1>Key-value console</h1>Run Redis commands on a Java NIO server. Watch keys expire and trace their hash slots.</header>
+<header><div><small>JAVA 25 / KEY-VALUE STORE</small><h1>Key-value console</h1>Run Redis commands on a Java NIO server. Watch keys expire and trace their hash slots.</div>
+<button id="tour-start" class="primary" aria-haspopup="dialog" hidden>
+  <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M10 8L16 12L10 16Z" fill="currentColor"/></svg>
+  Take a guided tour
+</button></header>
 <div class="bar"><span id="status" role="status">Ready · First action starts a 10-minute session</span><a href="./">↻ New session</a></div>
 <div class="grid" id="lab"><section><h2><span>›_ &nbsp; Terminal</span> <small>Live · RESP</small></h2>
 <pre id="log" role="log" aria-live="polite">Run SET visits 41 to create your first key.
@@ -17,6 +21,9 @@ Then try INCR visits.</pre>
 <p>Live server uses one shard. Bars show where namespaced keys would land with four, using Java Slots.slot(key) mod 4.</p></section></div>
 <h3 class="divider">System architecture &amp; recorded results</h3><div class="grid"><div><section id="architecture"><h2>Request path</h2><div class="flow"><span>HTTP gate</span>→<span>Loopback RESP</span>→<span>NIO selector</span>→<span>Shard 0</span></div>
 <p>The selector wakes for ready channels. The loop parses complete commands, owns the keys and buffers replies for a batched write. Multi-shard builds hand remote keys to their owner. Cross-shard operations can pause other loops.</p>
+<div id="claims"><h3>MeshLedger · example claim</h3>
+<div class="flow"><span>A · first</span><span>B · copy</span><span>C · copy</span></div>
+<p>Three servers ask Gratis to reserve the same payment ID. Only the first claim succeeds.</p></div>
 <p>Use letters, digits, _ and - for keys (24 characters). Values also allow dots (64 characters). EXPIRE takes 1–120 seconds. SET resets expiry to session end. The 1 MiB store can evict earlier.</p><a href="https://github.com/Abhishek6122008/Gratis/blob/master/README.md#how-it-works">Technical guide ↗</a> · <a href="https://github.com/Abhishek6122008/Gratis/tree/master/src/test/java">Tests ↗</a></section>
 <section><h2>Fixed smoke test</h2><button id="preview">Run SET → INCR → GET</button><pre id="previewResult">Independent of your session</pre></section></div>
 <section id="results"><h2>Mixed workload <small>Recorded · median ops/s</small></h2>
@@ -24,4 +31,34 @@ Then try INCR visits.</pre>
 <p>64 connections · depth 16</p><div class="metric">Gratis <b>1,013,811</b></div><progress aria-label="Gratis ops per second" max="1200000" value="1013811"></progress><div class="metric">Redis <b>729,549</b></div><progress aria-label="Redis ops per second" max="1200000" value="729549"></progress>
 <p>Redis had lower p99 at depth 1 (1.023 vs 1.047 ms). At depth 16, four Gratis shards reached 1,153,630 ops/s but raised p99 from 2.039 to 2.527 ms. Results depend on workload.</p>
 <p>Intel i5-10300H powersave · Docker 29.1.3 · JDK 25 · Gratis 14569df, one shard, eviction off · Redis 8 Alpine, persistence off · memtier 2.6.1. Servers pinned to 2/3/6/7, 4 GiB each, client 0/1/4/5. Uniform 1 SET per 10 GETs over 100,000 prefilled 100-byte values. 10 s warmup, five interleaved 20 s runs per cell. Native benchmark, independent of Render.</p><a href="https://github.com/Abhishek6122008/Gratis/blob/master/bench/day30.md">Methodology &amp; reproduction ↗</a></section></div>
-</main><script src="config.js"></script><script src="demo.js"></script><script src="lab.js"></script></body></html>
+</main><script src="config.js"></script><script src="demo.js"></script><script src="lab.js"></script>
+<dialog id="tour" aria-labelledby="tour-title" aria-describedby="tour-text">
+  <div id="tour-ring" aria-hidden="true"></div>
+  <div class="tour-card">
+    <div class="tour-row">
+      <span id="tour-count"></span>
+      <div id="tour-track" aria-hidden="true"></div>
+      <button id="tour-skip">Skip</button>
+    </div>
+    <h2 id="tour-title" tabindex="-1" autofocus></h2>
+    <div id="tour-text"></div>
+    <details>
+      <summary>Technical details</summary>
+      <div id="tour-detail"></div>
+    </details>
+    <div role="status">
+      <div id="tour-report" hidden>
+        <b>What did this demonstrate?</b>
+        <div id="tour-answer"></div>
+      </div>
+      <div id="tour-status"></div>
+    </div>
+    <button id="tour-action" class="primary"></button>
+    <div class="tour-row tour-footer">
+      <button id="tour-restart">Restart</button>
+      <button id="tour-back">Back</button>
+      <button id="tour-next">Next</button>
+    </div>
+  </div>
+</dialog>
+<script src="guide.js"></script><script src="tour.js"></script></body></html>
