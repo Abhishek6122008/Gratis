@@ -26,3 +26,5 @@ jobs:
           key: maven-wrapper-${{ hashFiles('.mvn/wrapper/maven-wrapper.properties', 'mvnw') }}
       - name: Build and test
         run: ./mvnw -B verify
+      - name: Smoke test the hosted demo under 512 MiB
+        run: bash smoke.sh

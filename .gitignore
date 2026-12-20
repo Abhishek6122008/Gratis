@@ -3,3 +3,8 @@ target/
 out/
 .idea/
 bench/results/
+
+.env
+.env.*
+public/config.js
+public/_headers

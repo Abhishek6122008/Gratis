@@ -1,0 +1,7 @@
+body { background:#102331; color:#edf5ff; font:18px/1.6 system-ui; margin:0 }
+main { margin:12vh auto; width:min(88%,36rem) }
+small { color:#72e6bc; letter-spacing:.15em }
+h1 { font-size:clamp(2rem,9vw,4rem); margin:.2em 0; letter-spacing:-.05em }
+button { font:inherit; font-weight:bold; border:0; border-radius:.5rem; padding:.65em 1em; color:#102331; background:#72e6bc; cursor:pointer }
+button:disabled { opacity:.65; cursor:wait }
+pre { background:#081924; padding:1.4em; white-space:pre-wrap; overflow-wrap:anywhere; border-radius:.5rem }

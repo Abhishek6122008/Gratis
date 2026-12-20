@@ -1,5 +1,7 @@
 # Gratis
 
+[Deploy the restricted public demo on the free tiers](HOSTING.md)
+
 A Redis-compatible server written from scratch in Java 25, with no dependencies: the RESP protocol, strings, lists, sets, streams, Bloom filters, expiry, transactions and sharding across event loops, plus windowed counters Redis doesn't have. It started as "building my own Redis" and is now what [MeshLedger](https://github.com/Abhishek6122008/MeshLedger) runs its exactly-once claims, risk counters and blocklist on.
 
 ![Throughput against Redis 8](docs/img/throughput.svg)

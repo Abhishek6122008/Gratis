@@ -36,7 +36,7 @@ public final class Server {
         ReentrantLock acrossShards = new ReentrantLock();
         for (Shard shard : shards) shard.join(shards, acrossShards);
         ServerSocketChannel listener = ServerSocketChannel.open();
-        listener.bind(new InetSocketAddress(port));
+        listener.bind(Boolean.getBoolean("gratis.loopback") ? new InetSocketAddress("127.0.0.1", port) : new InetSocketAddress(port));
         listener.configureBlocking(false);
         listener.register(shards[0].selector, SelectionKey.OP_ACCEPT);
         for (int i = 1; i < count; i++) Thread.ofPlatform().name("shard-" + i).start(shards[i]);
