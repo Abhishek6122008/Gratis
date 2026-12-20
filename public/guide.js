@@ -4,9 +4,9 @@
     async function request(command, signal, status) {
         await new Promise(resolve => setTimeout(resolve, Math.max(0, last + 600 - Date.now())));
         signal.throwIfAborted();
-        last = Date.now();
         status(command + ' · The first request may take up to two minutes.');
         const result = await send(command, signal);
+        last = Date.now();
         signal.throwIfAborted();
         if (!result) throw Error(statusLine.textContent + ' Restart for a fresh session if needed.');
         return result;
