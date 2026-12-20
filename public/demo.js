@@ -1,5 +1,5 @@
-const button = document.querySelector('button');
-const output = document.querySelector('pre');
+const button = document.querySelector('#preview');
+const output = document.querySelector('#previewResult');
 button.onclick = async () => {
     button.disabled = true;
     output.textContent = 'Waking the backend… A cold start can take a minute or two.';

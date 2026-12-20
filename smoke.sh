@@ -10,7 +10,8 @@ cleanup() {
 trap cleanup EXIT
 mkdir "$work/public"
 cp pages*.mjs "$work/"
-cp public/demo.js "$work/public/"
+node --check public/lab.js
+cp public/demo.js public/lab.js "$work/public/"
 (cd "$work" && API_ORIGIN=https://demo.onrender.com node pages.mjs && node pages-test.mjs)
 image=gratis-hosted
 docker build -t "$image" .
@@ -37,3 +38,4 @@ for route in api/books api/accounts api/mesh/reset mcp h2-console; do
 done
 docker exec "$name" grep -q '0100007F:18EB ' /proc/net/tcp /proc/net/tcp6
 docker stats --no-stream --format '{{.MemUsage}}' "$name"
+python3 play-test.py "$base" "$origin"

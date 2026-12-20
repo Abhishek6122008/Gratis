@@ -1,16 +1,26 @@
 <!doctype html>
-<html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Gratis · Live demo</title>
-<link rel="stylesheet" href="style.css">
-<main>
-<small>LIVE DEMO / JAVA</small>
-<h1>Gratis</h1>
-<p>Set a temporary key to 41, increment it and read it back from Gratis. Each run starts fresh.</p>
-<button>Run three commands</button>
-<pre role="status" aria-live="polite">Ready when you are.</pre>
-</main>
-<script src="config.js"></script>
-<script src="demo.js"></script>
-</html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gratis · Engineering playground</title><link rel="stylesheet" href="style.css">
+<body class="Gratis"><main>
+<nav><strong>▦ &nbsp; Gratis</strong><a href="#lab">Playground</a><a href="#architecture">Architecture</a><a href="#results">Experiments</a><a href="https://github.com/Abhishek6122008/Gratis">GitHub ↗</a></nav>
+<header><small>JAVA 25 / KEY-VALUE STORE</small><h1>Inside Gratis</h1>Run Redis commands on a Java NIO server. Watch keys expire and trace their hash slots.</header>
+<div class="bar"><span id="status" role="status">Ready · 10 minute session starts on first action</span><a href="./">New session</a></div>
+<div class="grid" id="lab"><section><h2>Command line <small>Live RESP</small></h2>
+<pre id="log" role="log" aria-live="polite">› Try SET visits 41, then INCR visits</pre>
+<form><b>›</b><input aria-label="Command" maxlength="100" value="SET visits 41" autocomplete="off" spellcheck="false"><button class="primary">Run ↵</button></form>
+<div id="actions"><button>INCR visits</button><button>GET visits</button><button>EXPIRE visits 15</button><button>TTL visits</button><button>DEL visits</button></div>
+<p>INCR performs one atomic read-modify-write on the owning loop. Repeat it to advance the counter. HTTP calls are serialized.</p></section>
+<section><h2>Key inspector <small id="count">0 / 12</small></h2>
+<p>Select a key to read it again. TTL estimates use the last PTTL snapshot. Missing keys return $-1 on GET and -2 on TTL.</p>
+<div id="keys">No keys yet</div><h3>Four-shard projection</h3><div class="flow" id="slots"><span>S0 · 0</span><span>S1 · 0</span><span>S2 · 0</span><span>S3 · 0</span></div>
+<p>Live server uses one shard. Bars show where namespaced keys would land with four, using Java Slots.slot(key) mod 4.</p></section></div>
+<div class="grid"><div><section id="architecture"><h2>Architecture</h2><div class="flow"><span>HTTP gate</span>→<span>Loopback RESP</span>→<span>NIO selector</span>→<span>Shard 0</span></div>
+<p>The selector wakes for ready channels. The loop parses complete commands, owns the keys and buffers replies for a batched write. Multi-shard builds hand remote keys to their owner. Cross-shard operations can pause other loops.</p>
+<p>Use letters, digits, _ and - for keys (24 characters). Values also allow dots (64 characters). EXPIRE takes 1–120 seconds. SET resets expiry to session end. The 1 MiB store can evict earlier.</p><a href="https://github.com/Abhishek6122008/Gratis/blob/master/README.md#how-it-works">Technical guide ↗</a> · <a href="https://github.com/Abhishek6122008/Gratis/tree/master/src/test/java">Tests ↗</a></section>
+<section><h2>Fixed smoke test</h2><button id="preview">Run SET → INCR → GET</button><pre id="previewResult">Independent of your session</pre></section></div>
+<section id="results"><h2>Mixed workload <small>Recorded · median ops/s</small></h2>
+<p>64 connections · depth 1</p>Gratis 132,902 <progress max="1200000" value="132902"></progress>Redis 119,897 <progress max="1200000" value="119897"></progress>
+<p>64 connections · depth 16</p>Gratis 1,013,811 <progress max="1200000" value="1013811"></progress>Redis 729,549 <progress max="1200000" value="729549"></progress>
+<p>Redis had lower p99 at depth 1 (1.023 vs 1.047 ms). At depth 16, four Gratis shards reached 1,153,630 ops/s but raised p99 from 2.039 to 2.527 ms. Results depend on workload.</p>
+<p>Intel i5-10300H powersave · Docker 29.1.3 · JDK 25 · Gratis 14569df, one shard, eviction off · Redis 8 Alpine, persistence off · memtier 2.6.1. Servers pinned to 2/3/6/7, 4 GiB each, client 0/1/4/5. Uniform 1 SET per 10 GETs over 100,000 prefilled 100-byte values. 10 s warmup, five interleaved 20 s runs per cell. Native benchmark, independent of Render.</p><a href="https://github.com/Abhishek6122008/Gratis/blob/master/bench/day30.md">Methodology &amp; reproduction ↗</a></section></div>
+</main><script src="config.js"></script><script src="demo.js"></script><script src="lab.js"></script></body></html>

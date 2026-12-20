@@ -7,7 +7,7 @@ import java.net.*;
 import java.util.Objects;
 import static java.nio.charset.StandardCharsets.US_ASCII;
 
-/** Only fixed, constant-space requests ever cross the loopback RESP socket. */
+/** Only bounded, validated requests ever cross the loopback RESP socket. */
 public final class Demo {
     private static final String ORIGIN = Objects.requireNonNull(System.getenv("PAGES_ORIGIN"));
     private static long next;
@@ -50,12 +50,13 @@ public final class Demo {
             headers.set("Content-Type", "application/json");
             String path = request.getRequestURI().toString();
             boolean probe = path.equals("/healthz");
-            if (!request.getRequestMethod().equals("GET")) {
+            boolean play = path.equals("/play") && request.getRequestMethod().equals("POST");
+            if (!play && !request.getRequestMethod().equals("GET")) {
                 request.sendResponseHeaders(405, -1);
                 return;
             }
             if (!probe) {
-                if (!path.equals("/demo") || !ORIGIN.equals(request.getRequestHeaders().getFirst("Origin"))) {
+                if ((!play && !path.equals("/demo")) || !ORIGIN.equals(request.getRequestHeaders().getFirst("Origin"))) {
                     request.sendResponseHeaders(403, -1);
                     return;
                 }
@@ -69,7 +70,18 @@ public final class Demo {
             }
             byte[] body;
             try {
-                body = execute(probe).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                if (play) {
+                    headers.set("Content-Type", "text/plain");
+                    var data = request.getRequestBody().readNBytes(161);
+                    if (data.length > 160) throw new IllegalArgumentException();
+                    body = Playground.run(new String(data, US_ASCII)).getBytes(US_ASCII);
+                } else body = execute(probe).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            } catch (IllegalArgumentException invalid) {
+                request.sendResponseHeaders(400, -1);
+                return;
+            } catch (IllegalStateException expired) {
+                request.sendResponseHeaders(410, -1);
+                return;
             } catch (IOException unavailable) {
                 request.sendResponseHeaders(503, -1);
                 return;
