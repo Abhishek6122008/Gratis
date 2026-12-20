@@ -3,12 +3,29 @@ const $ = selector => document.querySelector(selector);
 const statusLine = $('#status');
 const input = $('input');
 let token = '-', busy = false;
-const historyLines = [];
-function logEvent(line) {
-    historyLines.unshift(new Date().toLocaleTimeString() + '  ' + line);
-    historyLines.length = Math.min(historyLines.length, 60);
-    $('#log').textContent = historyLines.join('\n');
-    $('#log').scrollTop = 0;
+const commands = [];
+let cursor = 0, draft = '';
+input.onkeydown = event => {
+    if (!['ArrowUp', 'ArrowDown'].includes(event.key) || !commands.length) return;
+    event.preventDefault();
+    if (cursor === commands.length) draft = input.value;
+    cursor = Math.max(0, Math.min(commands.length, cursor + (event.key === 'ArrowUp' ? -1 : 1)));
+    input.value = commands[cursor] ?? draft;
+};
+
+function logEvent(command, answer) {
+    commands.push(command);
+    if (commands.length > 60) commands.shift();
+    cursor = commands.length;
+    const log = $('#log');
+    if (!log.children.length) log.replaceChildren();
+    const entry = document.createElement('span');
+    const reply = document.createElement('b');
+    reply.textContent = answer;
+    entry.append('› ' + command, reply);
+    log.append(entry);
+    if (log.children.length > 60) log.firstChild.remove();
+    log.scrollTop = log.scrollHeight;
 }
 
 async function send(command) {
@@ -56,7 +73,7 @@ function render(result, command) {
     const [id, answer, ...rows] = result.split('\n');
     if (!answer || !/^[a-f0-9-]{36}$/.test(id)) throw Error("Invalid response");
     token = id;
-    logEvent('› ' + command + '\n  ' + answer);
+    logEvent(command, answer);
     $('#count').textContent = rows.length + ' / 12';
     $('#keys').replaceChildren();
     if (!rows.length) $('#keys').textContent = 'No keys';
@@ -65,11 +82,18 @@ function render(result, command) {
         const [key, value, ttl, slot] = row.split(' ');
         buckets[slot % 4]++;
         const item = document.createElement('button');
-        item.textContent = key + ' = ' + value + '  ·  slot ' + slot + '  ';
+        const pair = document.createElement('span');
+        const name = document.createElement('b');
+        name.textContent = key;
+        pair.append(name, ' = ' + value);
+        item.append(pair, 'Slot ' + slot + ' / S' + slot % 4);
         item.onclick = () => send('GET ' + key);
         const timer = document.createElement('small');
         timer.dataset.end = Date.now() + Number(ttl);
-        item.append(timer);
+        const remaining = document.createElement('progress');
+        remaining.max = Math.max(1, Number(ttl));
+        remaining.setAttribute('aria-label', 'Time left since snapshot for ' + key);
+        item.append(timer, remaining);
         $('#keys').append(item);
     }
     $('#slots').replaceChildren();
@@ -77,6 +101,7 @@ function render(result, command) {
         const cell = document.createElement('span');
         cell.textContent = 'S' + index + ' · ' + count;
         const bar = document.createElement('progress');
+        bar.setAttribute('aria-label', cell.textContent);
         bar.max = Math.max(1, rows.length);
         bar.value = count;
         cell.append(bar);
@@ -87,6 +112,8 @@ function render(result, command) {
 function tick() {
     document.querySelectorAll('[data-end]').forEach(timer => {
         const seconds = Math.ceil((timer.dataset.end - Date.now()) / 1000);
+        timer.nextElementSibling.value = Math.max(0, timer.dataset.end - Date.now());
+        timer.classList.toggle('warning', seconds <= 10);
         timer.textContent = seconds > 0 ? '~' + seconds + 's' : 'Expired? Click to check';
     });
 }
