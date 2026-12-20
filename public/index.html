@@ -1,64 +1,320 @@
 <!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Gratis · Engineering playground</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="tour.css">
-<body class="Gratis"><main>
-<nav><strong><svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7 12 2 22 7 12 12Z M2 12 12 17 22 12 M2 17 12 22 22 17"/></svg> Gratis</strong><a href="#lab">Playground</a><a href="#architecture">Architecture</a><a href="#results">Benchmarks</a><a href="https://github.com/Abhishek6122008/Gratis">GitHub ↗</a></nav>
-<header><div><small>JAVA 25 / KEY-VALUE STORE</small><h1>Key-value console</h1>Run Redis commands on a Java NIO server. Watch keys expire and trace their hash slots.</div>
-<button id="tour-start" class="primary" aria-haspopup="dialog" hidden>
-  <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M10 8L16 12L10 16Z" fill="currentColor"/></svg>
-  Take a guided tour
-</button></header>
-<div class="bar"><span id="status" role="status">Ready · First action starts a 10-minute session</span><a href="./">↻ New session</a></div>
-<div class="grid" id="lab"><section><h2><span>›_ &nbsp; Terminal</span> <small>Live · RESP</small></h2>
-<pre id="log" role="log" aria-live="polite">Run SET visits 41 to create your first key.
-Then try INCR visits.</pre>
-<form><b>gratis ›</b><input aria-label="Command" maxlength="100" value="SET visits 41" autocomplete="off" spellcheck="false"><button class="primary">Run ↵</button></form>
-<div id="actions"><button>INCR visits</button><button>GET visits</button><button>EXPIRE visits 15</button><button>TTL visits</button><button>DEL visits</button></div>
-<p>Use ↑ and ↓ for command history. INCR performs one atomic read-modify-write on the owning loop. Repeat it to advance the counter. HTTP calls are serialized.</p></section>
-<section><h2>Key inspector <small id="count">0 / 12</small></h2>
-<p>Select a key to read it again. TTL estimates use the last PTTL snapshot. Missing keys return $-1 on GET and -2 on TTL.</p>
-<div id="keys">Waiting for your first SET</div><h3>Shard distribution · projected</h3><div class="flow" id="slots"><span>S0 · 0<progress max="1" value="0" aria-label="S0 · 0"></progress></span><span>S1 · 0<progress max="1" value="0" aria-label="S1 · 0"></progress></span><span>S2 · 0<progress max="1" value="0" aria-label="S2 · 0"></progress></span><span>S3 · 0<progress max="1" value="0" aria-label="S3 · 0"></progress></span></div>
-<p>Live server uses one shard. Bars show where namespaced keys would land with four, using Java Slots.slot(key) mod 4.</p></section></div>
-<h3 class="divider">System architecture &amp; recorded results</h3><div class="grid"><div><section id="architecture"><h2>Request path</h2><div class="flow"><span>HTTP gate</span>→<span>Loopback RESP</span>→<span>NIO selector</span>→<span>Shard 0</span></div>
-<p>The selector wakes for ready channels. The loop parses complete commands, owns the keys and buffers replies for a batched write. Multi-shard builds hand remote keys to their owner. Cross-shard operations can pause other loops.</p>
-<div id="claims"><h3>MeshLedger · example claim</h3>
-<div class="flow"><span>A · first</span><span>B · copy</span><span>C · copy</span></div>
-<p>Three servers ask Gratis to reserve the same payment ID. Only the first claim succeeds.</p></div>
-<p>Use letters, digits, _ and - for keys (24 characters). Values also allow dots (64 characters). EXPIRE takes 1–120 seconds. SET resets expiry to session end. The 1 MiB store can evict earlier.</p><a href="https://github.com/Abhishek6122008/Gratis/blob/master/README.md#how-it-works">Technical guide ↗</a> · <a href="https://github.com/Abhishek6122008/Gratis/tree/master/src/test/java">Tests ↗</a></section>
-<section><h2>Fixed smoke test</h2><button id="preview">Run SET → INCR → GET</button><pre id="previewResult">Independent of your session</pre></section></div>
-<section id="results"><h2>Mixed workload <small>Recorded · median ops/s</small></h2>
-<p>64 connections · depth 1</p><div class="metric">Gratis <b>132,902</b></div><progress aria-label="Gratis ops per second" max="1200000" value="132902"></progress><div class="metric">Redis <b>119,897</b></div><progress aria-label="Redis ops per second" max="1200000" value="119897"></progress>
-<p>64 connections · depth 16</p><div class="metric">Gratis <b>1,013,811</b></div><progress aria-label="Gratis ops per second" max="1200000" value="1013811"></progress><div class="metric">Redis <b>729,549</b></div><progress aria-label="Redis ops per second" max="1200000" value="729549"></progress>
-<p>Redis had lower p99 at depth 1 (1.023 vs 1.047 ms). At depth 16, four Gratis shards reached 1,153,630 ops/s but raised p99 from 2.039 to 2.527 ms. Results depend on workload.</p>
-<p>Intel i5-10300H powersave · Docker 29.1.3 · JDK 25 · Gratis 14569df, one shard, eviction off · Redis 8 Alpine, persistence off · memtier 2.6.1. Servers pinned to 2/3/6/7, 4 GiB each, client 0/1/4/5. Uniform 1 SET per 10 GETs over 100,000 prefilled 100-byte values. 10 s warmup, five interleaved 20 s runs per cell. Native benchmark, independent of Render.</p><a href="https://github.com/Abhishek6122008/Gratis/blob/master/bench/day30.md">Methodology &amp; reproduction ↗</a></section></div>
-</main><script src="config.js"></script><script src="demo.js"></script><script src="lab.js"></script>
-<dialog id="tour" aria-labelledby="tour-title" aria-describedby="tour-text">
-  <div id="tour-ring" aria-hidden="true"></div>
-  <div class="tour-card">
-    <div class="tour-row">
-      <span id="tour-count"></span>
-      <div id="tour-track" aria-hidden="true"></div>
-      <button id="tour-skip">Skip</button>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Gratis — Engineering Playground</title>
+    <meta name="description" content="Explore a Java NIO key-value store, one command at a time." />
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="tour.css" />
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="top">
+        <a class="brand" href="#"
+          ><span class="logo">g.</span>gratis<span data-style="lab-name"> / lab</span></a
+        >
+        <nav class="nav">
+          <a class="selected" href="#lab">Playground</a><a href="#architecture">Architecture</a
+          ><a href="#benchmarks">Benchmarks</a
+          ><a
+            class="outline"
+            href="https://github.com/Abhishek6122008/Gratis"
+            target="_blank"
+            rel="noopener"
+            >GitHub</a
+          >
+        </nav>
+      </header>
+      <main>
+        <section class="hero">
+          <div>
+            <div class="kicker">JAVA 25 · NIO · REDIS PROTOCOL</div>
+            <h1>Get inside the store.</h1>
+            <p>
+              Run a command. Inspect its key. See how a Java key-value engine handles atomic updates,
+              expiry and shard routing.
+            </p>
+          </div>
+          <div class="hero-actions">
+            <button class="primary" id="tour-start" aria-haspopup="dialog" hidden>
+              Take a guided tour</button
+            ><a class="secondary" href="#lab">Open live demo</a>
+          </div>
+        </section>
+        <div class="strip lab-status">
+          <div class="status">
+            <span class="dot"></span
+            ><span id="status" role="status">Ready · First command starts a session</span>
+          </div>
+          <div>
+            <span class="muted">10 minutes</span> &nbsp;·&nbsp;
+            <a class="quiet" href="./" id="reset">Reset session</a>
+          </div>
+        </div>
+        <div class="lab" id="lab">
+          <section class="card" id="terminal-card">
+            <div class="head">
+              <h2><span data-style="terminal-icon">›_</span> Command console</h2>
+              <span class="tag">RESP</span>
+            </div>
+            <div class="terminal" id="log" role="log" aria-live="polite">
+              <div class="muted"># Welcome to Gratis. Run a command to connect.</div>
+              <div class="muted"># SET visits 41, then INCR visits to update it.</div>
+              <div class="termline">
+                <span class="prompt">gratis ›</span>
+                <span data-style="waiting">waiting for command</span>
+              </div>
+            </div>
+            <form class="inputrow" id="form">
+              <span class="prompt" data-style="prefix">gratis ›</span
+              ><input
+                id="command"
+                maxlength="100"
+                aria-label="Command"
+                value="SET visits 41"
+                autocomplete="off"
+                spellcheck="false"
+              /><button class="primary" type="submit">Run</button>
+            </form>
+            <div class="shortcuts" id="actions">
+              <button class="chip" data-cmd="SET visits 41">SET visits 41</button
+              ><button class="chip" data-cmd="INCR visits">INCR visits</button
+              ><button class="chip" data-cmd="GET visits">GET visits</button
+              ><button class="chip" data-cmd="EXPIRE visits 15">EXPIRE visits 15</button
+              ><button class="chip" data-cmd="TTL visits">TTL visits</button
+              ><button class="chip" data-cmd="DEL visits">DEL visits</button>
+            </div>
+            <div class="termfooter">
+              Command history: ↑ / ↓ &nbsp;·&nbsp; Press Enter to run · Click a command to try it.
+            </div>
+          </section>
+          <section class="card inspector" id="inspector">
+            <div class="head">
+              <h2>Key inspector</h2>
+              <span class="small" id="count">0 / 12 keys</span>
+            </div>
+            <div class="inner">
+              <div id="keys" class="keylist">
+                <div class="empty">
+                  <div>
+                    <div class="symbol">{ }</div>
+                    <strong>No keys in memory</strong><span>Run SET to create your first key.</span>
+                  </div>
+                </div>
+              </div>
+              <div class="subheading">
+                Projected shard distribution <span class="tag">4 SHARDS</span>
+              </div>
+              <div id="slots">
+                <div class="shard">
+                  <span>S0</span>
+                  <div class="track"></div>
+                  <span>0</span>
+                </div>
+                <div class="shard">
+                  <span>S1</span>
+                  <div class="track"></div>
+                  <span>0</span>
+                </div>
+                <div class="shard">
+                  <span>S2</span>
+                  <div class="track"></div>
+                  <span>0</span>
+                </div>
+                <div class="shard">
+                  <span>S3</span>
+                  <div class="track"></div>
+                  <span>0</span>
+                </div>
+              </div>
+              <p class="note">
+                One live shard. Bars project each session key’s server slot modulo four. Select a key to
+                read it again.
+              </p>
+            </div>
+          </section>
+        </div>
+        <section class="section" id="architecture">
+          <div class="section-title">
+            <h2>Under the hood</h2>
+            <p>From a command to a response.</p>
+          </div>
+          <div class="systemgrid">
+            <article class="card">
+              <div class="head">
+                <h3>Request path</h3>
+                <span class="small">Single-shard hosted path</span>
+              </div>
+              <div class="inner">
+                <div class="path">
+                  <div class="node">HTTP gate</div>
+                  <em>›</em>
+                  <div class="node">RESP parser</div>
+                  <em>›</em>
+                  <div class="node">NIO selector</div>
+                  <em>›</em>
+                  <div class="node">Shard 0</div>
+                </div>
+                <p>
+                  The selector wakes for ready channels. The loop parses complete commands, owns the keys
+                  and buffers replies for a batched write. Multi-shard builds hand remote keys to their
+                  owner. Cross-shard operations can pause other loops.
+                </p>
+                <a
+                  class="link"
+                  href="https://github.com/Abhishek6122008/Gratis/blob/master/README.md#how-it-works"
+                  target="_blank"
+                  rel="noopener"
+                  >Technical guide</a
+                >
+              </div>
+            </article>
+            <article class="card">
+              <div class="head">
+                <h3>One claim, three replicas</h3>
+                <span class="small">MeshLedger example</span>
+              </div>
+              <div class="inner">
+                <div class="claimrow" id="claims">
+                  <div class="claim won">Replica A<br />First claim</div>
+                  <div class="claim">Replica B<br />Copy</div>
+                  <div class="claim">Replica C<br />Copy</div>
+                </div>
+                <p>
+                  Three replicas attempt to reserve the same payment ID. Only the first claim succeeds.
+                </p>
+                <a class="secondary" href="https://meshledger.abhishek-6122008.workers.dev/"
+                  >Explore MeshLedger</a
+                >
+              </div>
+            </article>
+          </div>
+          <details class="card inner">
+            <summary>Command limits and fixed smoke test</summary>
+            <p>
+              Use letters, digits, _ and - for keys (24 characters). Values also allow dots (64
+              characters). EXPIRE takes 1–120 seconds. SET resets expiry to session end. The 1 MiB store
+              can evict earlier.
+            </p>
+            <p>
+              INCR performs one atomic read-modify-write on its owning loop. HTTP calls are serialized.
+              Time remaining is estimated from the last PTTL snapshot. Missing keys return $-1 on GET and
+              -2 on TTL. Browser timing includes HTTP and inspection commands.
+            </p>
+            <button class="secondary" id="preview">Run SET → INCR → GET</button>
+            <pre role="status" id="previewResult">Independent of your session</pre>
+          </details>
+        </section>
+        <section class="section" id="benchmarks">
+          <div class="section-title">
+            <h2>Recorded performance</h2>
+            <p>Not a live benchmark · workload-specific results</p>
+          </div>
+          <div class="benchgrid" id="results">
+            <article class="card">
+              <div class="head">
+                <h3>Mixed workload throughput</h3>
+                <div class="tabs">
+                  <button class="active" data-depth="1">Depth 1</button
+                  ><button data-depth="16">Depth 16</button>
+                </div>
+              </div>
+              <div class="barchart">
+                <div class="bench-label">64 CONNECTIONS · MEDIAN OPS/S</div>
+                <div class="bars">
+                  <span>Gratis</span>
+                  <div class="track"><div id="gbar" class="fill"></div></div>
+                  <strong id="gval">132,902</strong>
+                </div>
+                <div class="bars">
+                  <span>Redis</span>
+                  <div class="track"><div id="rbar" class="fill redis"></div></div>
+                  <strong id="rval">119,897</strong>
+                </div>
+                <p class="note">
+                  Depth is the number of requests each connection can send before waiting for replies.
+                  Intel i5-10300H powersave · Docker 29.1.3 · JDK 25 · Gratis 14569df, one shard,
+                  eviction off · Redis 8 Alpine, persistence off · memtier 2.6.1. Servers pinned to
+                  2/3/6/7, 4 GiB each, client 0/1/4/5. Uniform 1 SET per 10 GETs over 100,000 prefilled
+                  100-byte values. 10 s warmup, five interleaved 20 s runs per cell. Native benchmark,
+                  independent of Render.
+                </p>
+              </div>
+            </article>
+            <article class="card">
+              <div class="head">
+                <h3>Performance trade-off</h3>
+                <span class="small">Recorded measurements</span>
+              </div>
+              <div class="inner">
+                <div class="metric" id="delta" aria-live="polite">+10.8%</div>
+                <div class="small">Throughput vs Redis in this workload</div>
+                <p id="trade" data-style="trade-note">
+                  Redis had slightly lower p99 latency at depth 1 (1.023 vs 1.047 ms).
+                </p>
+                <a
+                  class="link"
+                  href="https://github.com/Abhishek6122008/Gratis/blob/master/bench/day30.md"
+                  target="_blank"
+                  rel="noopener"
+                  >Methodology and reproduction</a
+                >
+              </div>
+            </article>
+          </div>
+        </section>
+      </main>
+      <footer class="footer">
+        <div>Gratis · Engineering playground</div>
+        <div>
+          <a
+            href="https://github.com/Abhishek6122008/Gratis/tree/master/src/test/java"
+            target="_blank"
+            rel="noopener"
+            >Tests</a
+          >
+          &nbsp;·&nbsp;
+          <a href="https://meshledger.abhishek-6122008.workers.dev/" target="_blank" rel="noopener"
+            >MeshLedger project</a
+          >
+        </div>
+      </footer>
     </div>
-    <h2 id="tour-title" tabindex="-1" autofocus></h2>
-    <div id="tour-text"></div>
-    <details>
-      <summary>Technical details</summary>
-      <div id="tour-detail"></div>
-    </details>
-    <div role="status">
-      <div id="tour-report" hidden>
-        <b>What did this demonstrate?</b>
-        <div id="tour-answer"></div>
+    <script src="config.js"></script>
+    <script src="demo.js"></script>
+    <script src="lab.js"></script>
+    <script src="view.js"></script>
+    <dialog id="tour" aria-labelledby="tour-title" aria-describedby="tour-text">
+      <div id="tour-ring" aria-hidden="true"></div>
+      <div class="tour-card">
+        <div class="tour-row">
+          <span id="tour-count"></span>
+          <div id="tour-track" aria-hidden="true"></div>
+          <button id="tour-skip">Skip</button>
+        </div>
+        <h2 id="tour-title" tabindex="-1" autofocus></h2>
+        <div id="tour-text"></div>
+        <details>
+          <summary>Technical details</summary>
+          <div id="tour-detail"></div>
+        </details>
+        <div role="status">
+          <div id="tour-report" hidden>
+            <b>What did this demonstrate?</b>
+            <div id="tour-answer"></div>
+          </div>
+          <div id="tour-status"></div>
+        </div>
+        <button id="tour-action" class="primary"></button>
+        <div class="tour-row tour-footer">
+          <button id="tour-restart">Restart</button>
+          <button id="tour-back">Back</button>
+          <button id="tour-next">Next</button>
+        </div>
       </div>
-      <div id="tour-status"></div>
-    </div>
-    <button id="tour-action" class="primary"></button>
-    <div class="tour-row tour-footer">
-      <button id="tour-restart">Restart</button>
-      <button id="tour-back">Back</button>
-      <button id="tour-next">Next</button>
-    </div>
-  </div>
-</dialog>
-<script src="guide.js"></script><script src="tour.js"></script></body></html>
+    </dialog>
+    <script src="guide.js"></script>
+    <script src="tour.js"></script>
+  </body>
+</html>

@@ -18,11 +18,13 @@ function logEvent(command, answer) {
     if (commands.length > 60) commands.shift();
     cursor = commands.length;
     const log = $('#log');
-    if (!log.children.length) log.replaceChildren();
+    if (!log.querySelector('.command-result')) log.replaceChildren();
     const entry = document.createElement('span');
     const reply = document.createElement('b');
     reply.textContent = answer;
-    entry.append('› ' + command, reply);
+    entry.className = 'termline command-result';
+    reply.className = 'response';
+    entry.append('gratis › ' + command, reply);
     log.append(entry);
     if (log.children.length > 60) log.firstChild.remove();
     log.scrollTop = log.scrollHeight;
@@ -34,6 +36,7 @@ async function send(command, signal) {
     const started = performance.now();
     const enabled = [...document.querySelectorAll('#lab button:enabled')];
     enabled.forEach(b => b.disabled = true);
+    statusLine.removeAttribute?.('data-error');
     statusLine.textContent = 'Sending…';
     const waking = setTimeout(() => {
         statusLine.textContent = 'Waiting for Render · waking can take two minutes…';
@@ -45,6 +48,7 @@ async function send(command, signal) {
             signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(120000)]) : AbortSignal.timeout(120000), redirect: 'error'
         });
         if (!response.ok) {
+            statusLine.setAttribute?.('data-error', '');
             statusLine.textContent = ({
                 400: 'Check command, limits and arguments.',
                 403: 'Origin blocked by the demo.',
@@ -57,15 +61,20 @@ async function send(command, signal) {
         statusLine.textContent = 'HTTP round trip · ' + Math.round(performance.now() - started) + ' ms including server work';
         // Never retry an ambiguous write on a sleeping or disconnected service.
     } catch {
+        statusLine.setAttribute?.('data-error', '');
         statusLine.textContent = 'Connection interrupted or waking · outcome unknown. Check before repeating a write.';
     } finally {
         clearTimeout(waking);
         enabled.forEach(b => b.disabled = false);
         busy = false;
     }
-    if (result) {
-        try { render(result, command); return result; }
-        catch { statusLine.textContent = "Unexpected reply. Check service version before repeating."; }
+    if (result === undefined) return;
+    try {
+        render(result, command);
+        return result;
+    } catch {
+        statusLine.setAttribute?.('data-error', '');
+        statusLine.textContent = 'Unexpected reply. Check service version before repeating.';
     }
 }
 
@@ -74,7 +83,7 @@ function render(result, command) {
     if (!answer || !/^[a-f0-9-]{36}$/.test(id)) throw Error("Invalid response");
     token = id;
     logEvent(command, answer);
-    $('#count').textContent = rows.length + ' / 12';
+    $('#count').textContent = rows.length + ' / 12 keys';
     $('#keys').replaceChildren();
     if (!rows.length) $('#keys').textContent = 'No keys';
     const buckets = [0, 0, 0, 0];
@@ -82,11 +91,14 @@ function render(result, command) {
         const [key, value, ttl, slot] = row.split(' ');
         buckets[slot % 4]++;
         const item = document.createElement('button');
+        item.className = 'keyrow';
         const pair = document.createElement('span');
         const name = document.createElement('b');
         name.textContent = key;
         pair.append(name, ' = ' + value);
-        item.append(pair, 'Slot ' + slot + ' / S' + slot % 4);
+        const route = document.createElement('span');
+        route.textContent = 'Slot ' + slot + ' / S' + slot % 4;
+        item.append(pair, route);
         item.onclick = () => send('GET ' + key);
         const timer = document.createElement('small');
         timer.dataset.end = Date.now() + Number(ttl);
@@ -98,13 +110,14 @@ function render(result, command) {
     }
     $('#slots').replaceChildren();
     buckets.forEach((count, index) => {
-        const cell = document.createElement('span');
-        cell.textContent = 'S' + index + ' · ' + count;
+        const cell = document.createElement('div');
+        cell.className = 'shard';
+        cell.textContent = 'S' + index;
         const bar = document.createElement('progress');
-        bar.setAttribute('aria-label', cell.textContent);
+        bar.setAttribute('aria-label', 'S' + index + ' · ' + count + ' keys');
         bar.max = Math.max(1, rows.length);
         bar.value = count;
-        cell.append(bar);
+        cell.append(bar, String(count));
         $('#slots').append(cell);
     });
     tick();
@@ -124,6 +137,6 @@ $('form').onsubmit = event => {
     send([op.toUpperCase(), ...args].join(' '));
 };
 document.querySelectorAll('#actions button').forEach(b => b.onclick = () => {
-    input.value = b.textContent;
+    input.value = b.dataset.cmd;
     send(input.value);
 });

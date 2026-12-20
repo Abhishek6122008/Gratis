@@ -34,6 +34,7 @@
         commands.length = cursor = 0;
         draft = '';
         initial.forEach(restore => restore());
+        statusLine.removeAttribute('data-error');
         statusLine.textContent = 'Tour · Fresh session';
         input.value = 'SET visits 41';
         $('#loop-model')?.remove();
@@ -52,22 +53,21 @@
         const panel = document.createElement('div');
         panel.id = 'loop-model';
         panel.innerHTML = '<h3>Event loop · illustrative model</h3><div class="flow"><span>A · idle</span><span>B · ready</span><span>C · ready</span></div>';
-        $('#architecture h2').after(panel);
+        $('#architecture .path').after(panel);
     }
     async function schedule(signal, status) {
         const clients = document.querySelectorAll('#loop-model span');
-        const ready = [1,2];
-        while (ready.length) {
-            const i = ready.shift();
-            status('A is idle. Serving ' + 'ABC'[i] + '…');
+        // Real lookups feed an illustrative queue. The HTTP gate serializes them.
+        for (const [i, key, expected] of [[1, 'visits', '42'], [2, 'orders', '7']]) {
+            const label = 'ABC'[i];
             clients[i].className = 'serving';
-            clients[i].textContent = 'ABC'[i] + ' · reading';
-            await wait(850);
-            signal.throwIfAborted();
+            clients[i].textContent = label + ' · GET ' + key;
+            const rows = await execute('GET ' + key, expected, signal, status);
+            verify(rows.get(key)?.value === expected);
             clients[i].className = 'served';
-            clients[i].textContent = 'ABC'[i] + ' · served';
+            clients[i].textContent = label + ' · ' + key + ' = ' + rows.get(key).value;
         }
-        return 'One worker served B and C while A stayed connected. No worker had to sit waiting for A.';
+        return 'Gratis returned both values. The diagram shows how a worker can handle ready requests without waiting for idle A. The demo sends these reads one at a time.';
     }
 
     window.guide = {reset, steps:[
@@ -93,9 +93,9 @@
                 '. Each worker could handle its own key independently.';
          }},
         {title:'Skip the waiting', target:'#loop-model', prepare:model,
-         text:'In this model, connection A is quiet. B and C have data ready. Run one worker to see who gets served.',
+         text:'Run two real reads. The diagram illustrates how a worker could serve B and C while connection A is quiet.',
          detail:'Java NIO signals ready connections. The event loop processes available commands and buffers replies without blocking on idle connections. The public HTTP gate runs requests serially.',
-         action:'Run the event loop model', run:schedule},
+         action:'Read visits and orders', run:schedule},
         {title:'Let a key disappear', target:'#keys', resultTarget:'#log',
          text:'Create a temporary ticket. EXPIRE gives it three seconds. TTL checks how much time is left.',
          detail:'TTL returns seconds remaining, then −2 when the key is missing. We ask the server again after the countdown.',
@@ -115,7 +115,7 @@
         {title:'One payment, three servers', target:'#claims',
          text:'MeshLedger can use Gratis as a shared register. When copies arrive, only the first server to reserve a payment’s fingerprint gets to process it.',
          detail:'In the separate integration test, three replicas used SET NX (set only if absent) to share claims alongside a PostgreSQL ledger. All 1,000 extra deliveries were identified. This temporary demo store is separate from that system.'},
-        {title:'How fast was it?', target:'#results',
+        {title:'How fast was it?', target:'#results .barchart', prepare:() => showBenchmark(1),
          text:'With 64 connections sending one request at a time, Gratis handled about 133,000 operations per second versus Redis’s 120,000. Redis had slightly shorter waits at the slow end.',
          detail:'Medians of five 20-second runs after warmup, ten reads per write. Sending 16 requests ahead raised throughput for both. Four Gratis shards increased throughput but worsened the 99th percentile latency. These numbers apply to this benchmark.'}
     ]};
