@@ -54,3 +54,7 @@ assert.equal(sent.url, 'https://demo.onrender.com/play');
 assert.equal(sent.options.method, 'POST');
 assert.equal(sent.options.credentials, 'omit');
 assert.match(sent.options.body, /^- (SET visits 41|PAY 80)$/);
+
+field.value = '   ';
+form.onsubmit({preventDefault() {}});
+assert.equal(writes, 1, 'Whitespace-only commands should stay local');
