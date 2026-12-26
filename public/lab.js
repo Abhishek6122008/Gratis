@@ -133,6 +133,7 @@ function tick() {
 setInterval(tick, 500);
 $('form').onsubmit = event => {
     event.preventDefault();
+    if (!input.value.trim()) return;
     const [op, ...args] = input.value.trim().split(/\s+/);
     send([op.toUpperCase(), ...args].join(' '));
 };
