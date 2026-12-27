@@ -5,6 +5,7 @@ Standard library only.
     python3 bench/quick_chart.py quick.csv docs/img/throughput.svg "v1 (39f0113)=gratis:39f0113" "Gratis v2=gratis:<sha>" "Redis 8=redis"
 """
 import csv
+import html
 import statistics
 import sys
 
@@ -14,7 +15,7 @@ FONT = 'font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif"'
 
 
 def text(x, y, s, size=12, anchor="start", weight="normal"):
-    return f'<text x="{x:.1f}" y="{y:.1f}" {FONT} font-size="{size}" text-anchor="{anchor}" font-weight="{weight}" fill="{TEXT}">{s}</text>'
+    return f'<text x="{x:.1f}" y="{y:.1f}" {FONT} font-size="{size}" text-anchor="{anchor}" font-weight="{weight}" fill="{TEXT}">{html.escape(s)}</text>'
 
 
 def main(path, out, labels, expected=None):
