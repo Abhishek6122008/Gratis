@@ -13,6 +13,7 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.PriorityQueue;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -543,7 +544,7 @@ final class Shard implements Runnable {
             reply = handle(args, c, out);
         } catch (IndexOutOfBoundsException e) {
             out.position(mark);
-            reply = "-ERR wrong number of arguments for '" + args.string(0).toLowerCase() + "' command\r\n";
+            reply = "-ERR wrong number of arguments for '" + args.string(0).toLowerCase(Locale.ROOT) + "' command\r\n";
         } catch (NumberFormatException e) {
             out.position(mark);
             reply = NOT_AN_INTEGER;
@@ -679,7 +680,7 @@ final class Shard implements Runnable {
         if (args.is(0, "INCR") || args.is(0, "DECR") || args.is(0, "INCRBY") || args.is(0, "DECRBY")) {
             boolean by = args.is(0, "INCRBY") || args.is(0, "DECRBY");
             if (args.size() != (by ? 3 : 2)) {
-                return "-ERR wrong number of arguments for '" + args.string(0).toLowerCase() + "' command\r\n";
+                return "-ERR wrong number of arguments for '" + args.string(0).toLowerCase(Locale.ROOT) + "' command\r\n";
             }
             long step = by ? args.number(2) : 1;
             if (args.is(0, "DECR") || args.is(0, "DECRBY")) {
@@ -757,7 +758,7 @@ final class Shard implements Runnable {
             boolean add = args.is(0, "BF.ADD") || args.is(0, "BF.MADD");
             boolean many = args.is(0, "BF.MADD") || args.is(0, "BF.MEXISTS");
             args.check(2);
-            if (!many && args.size() > 3) return "-ERR wrong number of arguments for '" + args.string(0).toLowerCase()
+            if (!many && args.size() > 3) return "-ERR wrong number of arguments for '" + args.string(0).toLowerCase(Locale.ROOT)
                     + "' command\r\n";
             String key = args.string(1);
             purgeIfExpired(key);
@@ -779,7 +780,7 @@ final class Shard implements Runnable {
         if (args.is(0, "BF.INFO") || args.is(0, "BF.CARD")) {
             boolean card = args.is(0, "BF.CARD");
             if (args.size() != 2 && (card || args.size() != 3)) {
-                return "-ERR wrong number of arguments for '" + args.string(0).toLowerCase() + "' command\r\n";
+                return "-ERR wrong number of arguments for '" + args.string(0).toLowerCase(Locale.ROOT) + "' command\r\n";
             }
             String key = args.string(1);
             purgeIfExpired(key);
@@ -791,7 +792,7 @@ final class Shard implements Runnable {
             }
             if (f == null) return "-ERR not found\r\n";
             if (args.size() == 3) {
-                String field = args.string(2).toUpperCase();
+                String field = args.string(2).toUpperCase(Locale.ROOT);
                 switch (field) {
                     case "CAPACITY" -> out.putInteger(f.capacity);
                     case "SIZE" -> out.putInteger(f.sizeInBytes());
@@ -862,7 +863,7 @@ final class Shard implements Runnable {
         }
         if (args.is(0, "EXPIRETIME") || args.is(0, "PEXPIRETIME")) {
             if (args.size() != 2) {
-                return "-ERR wrong number of arguments for '" + args.string(0).toLowerCase() + "' command\r\n";
+                return "-ERR wrong number of arguments for '" + args.string(0).toLowerCase(Locale.ROOT) + "' command\r\n";
             }
             Key key = args.key(1);
             long at;
@@ -923,7 +924,7 @@ final class Shard implements Runnable {
         }
         if (args.is(0, "STRLEN") || args.is(0, "GETDEL")) {
             if (args.size() != 2) {
-                return "-ERR wrong number of arguments for '" + args.string(0).toLowerCase() + "' command\r\n";
+                return "-ERR wrong number of arguments for '" + args.string(0).toLowerCase(Locale.ROOT) + "' command\r\n";
             }
             Key key = args.key(1);
             byte[] value = get(key);
@@ -1093,7 +1094,7 @@ final class Shard implements Runnable {
     }
 
     String handleOther(List<String> command, Connection c) {
-        String name = command.get(0).toUpperCase();
+        String name = command.get(0).toUpperCase(Locale.ROOT);
         if (command.size() > 1) purgeIfExpired(command.get(1));
         return switch (name) {
             case "TYPE" -> "+" + type(command.get(1)) + "\r\n";
@@ -1106,7 +1107,7 @@ final class Shard implements Runnable {
                 long by = 1;
                 Long retain = null;
                 for (int i = 3; i < command.size(); i += 2) {
-                    String option = command.get(i).toUpperCase();
+                    String option = command.get(i).toUpperCase(Locale.ROOT);
                     if (i + 1 >= command.size()) yield SYNTAX_ERROR;
                     if (option.equals("BY")) by = Long.parseLong(command.get(i + 1));
                     else if (option.equals("RETAIN")) retain = Long.parseLong(command.get(i + 1));
@@ -1140,7 +1141,7 @@ final class Shard implements Runnable {
                 if (counter instanceof Ring) yield WRONG_TYPE;
                 yield ":" + (counter == null ? 0 : ((Window) counter).count(from, to)) + "\r\n";
             }
-            case "INFO" -> bulk(info(command.size() > 1 ? command.get(1).toLowerCase() : "all"));
+            case "INFO" -> bulk(info(command.size() > 1 ? command.get(1).toLowerCase(Locale.ROOT) : "all"));
             // Counts keys still held, as Redis does: a string whose time is up counts until it is removed.
             case "DBSIZE" -> {
                 long count = 0;
@@ -1279,7 +1280,7 @@ final class Shard implements Runnable {
                 yield ":" + removed + "\r\n";
             }
             case "SCARD", "SMEMBERS" -> {
-                if (command.size() != 2) yield "-ERR wrong number of arguments for '" + name.toLowerCase() + "' command\r\n";
+                if (command.size() != 2) yield "-ERR wrong number of arguments for '" + name.toLowerCase(Locale.ROOT) + "' command\r\n";
                 java.util.LinkedHashSet<String> set = sets.get(command.get(1));
                 if (set == null && !type(command.get(1)).equals("none")) yield WRONG_TYPE;
                 if (name.equals("SCARD")) yield ":" + (set == null ? 0 : set.size()) + "\r\n";
@@ -1288,7 +1289,7 @@ final class Shard implements Runnable {
             case "SISMEMBER", "SMISMEMBER" -> {
                 boolean many = name.equals("SMISMEMBER");
                 if (command.size() < 3 || (!many && command.size() != 3)) {
-                    yield "-ERR wrong number of arguments for '" + name.toLowerCase() + "' command\r\n";
+                    yield "-ERR wrong number of arguments for '" + name.toLowerCase(Locale.ROOT) + "' command\r\n";
                 }
                 java.util.LinkedHashSet<String> set = sets.get(command.get(1));
                 if (set == null && !type(command.get(1)).equals("none")) yield WRONG_TYPE;

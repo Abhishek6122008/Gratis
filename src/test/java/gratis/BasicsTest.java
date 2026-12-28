@@ -3,6 +3,7 @@ package gratis;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 import org.junit.jupiter.api.Test;
 
 class BasicsTest extends ServerTest {
@@ -103,5 +104,17 @@ class BasicsTest extends ServerTest {
     @Test
     void unknownCommandIsAnError() throws Exception {
         assertEquals("-ERR unknown command 'NOPE'\r\n", client().call("NOPE"));
+    }
+
+    @Test
+    void commandNamesDoNotDependOnTheDefaultLocale() throws Exception {
+        Locale previous = Locale.getDefault();
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+            assertEquals("+none\r\n", client().call("type", "missing"));
+            assertEquals(integer(1), client().call("wincr", "events", "1", "retain", "100"));
+        } finally {
+            Locale.setDefault(previous);
+        }
     }
 }
